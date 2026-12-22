@@ -54,6 +54,8 @@ export function apoyo(grupo) {
   }
   const a = new THREE.Vector3(), b = new THREE.Vector3();
   return jugador => {
+    sombra.visible = !jugador.fp;
+    if (!sombra.visible) return;
     const { p, ry, sit } = jugador;
     mancha(jugador, 0, p.x, p.z, .57, .51, ry, sit ? .12 : .23);
     for (let k = 0; k < 2; k++) {

@@ -27,6 +27,14 @@ Para desplegarlo en Vercel, importa el repositorio, elige "Other" como framework
 - **Jugar** te permite controlar al equipo de blanco. El videomarcador muestra la posición de los jugadores y el balón de la simulación.
 - El **reloj** cambia la hora de la escena. El botón de **ajustes** controla la cubierta, las bandejas de césped y el personaje.
 
+## Cámara y acciones
+
+Pulsa el icono de cámara junto al reloj. La opción **Con personaje** muestra a tu avatar. En **Primera persona** recorres los mismos caminos a la altura de los ojos, con el cuerpo, los accesorios y su sombra ocultos. La elección se conserva al cambiar de pasillo o entrar en el túnel durante la visita.
+
+En **Cámara libre** vuelas por la maqueta sin desplazar a tu personaje. **Sobre el césped** sitúa la cámara dentro del estadio. **Seguir balón** orienta la vista hacia la pelota hasta que arrastres para mirar en otra dirección. Al volver recuperas la vista anterior o tu posición y asiento. El vuelo puede atravesar superficies y no representa un itinerario físico.
+
+Puedes tomar una foto desde el menú de cámara o con el móvil del personaje en **Acciones**. **Descargar foto** guarda el encuadre en JPEG con la atribución del mapa. En la calle, mira a alguien cercano y pulsa **Saludar** para que te devuelva el saludo. En la grada, **Iniciar la ola** hace que el público se levante por sectores durante una vuelta.
+
 ## Controles
 
 | Tecla | Acción |
@@ -36,11 +44,16 @@ Para desplegarlo en Vercel, importa el repositorio, elige "Other" como framework
 | Arrastrar el ratón | Mirar |
 | Rueda | Acercar o alejar |
 | E | Usar: hablar, comprar, sentarse, saltar al campo, jugar |
-| 1 a 7 | Gestos: saludar, aplaudir, animar, saltar, bailar, foto, móvil |
+| 1 a 7 | Saludar, aplaudir, animar, saltar y cantar, bailar, hacer foto, usar o guardar el móvil |
+| 8, 9 y 0 | Reír, mirar alrededor, encogerse de hombros |
+| O | Iniciar la ola en la grada |
+| P | Hacer foto y abrir la vista previa |
+| F | Entrar o salir de la cámara libre |
+| W A S D, E y Q | En vuelo, desplazarse, subir y bajar. Mayús acelera |
 | V | Primera o tercera persona |
 | J / Espacio | Jugando: pasar o cambiar de jugador / tirar |
 
-En el móvil aparecen una palanca táctil y botones. Para cambiar el punto de vista, arrastra sobre la imagen. Puedes ampliar la vista aérea con dos dedos. Al caminar, abre **Acciones** y pulsa **Cambiar cámara** para alternar entre primera y tercera persona.
+En el móvil aparecen una palanca táctil y botones. Para cambiar el punto de vista, arrastra sobre la imagen. Puedes ampliar la vista aérea y la cámara libre con dos dedos. Para subir o bajar mientras vuelas, mantén pulsadas las flechas de altura. Al caminar, abre **Acciones** y pulsa **Cambiar cámara** para alternar entre primera y tercera persona.
 
 ## Comprobar el recorrido
 
@@ -50,19 +63,26 @@ Con la escena cargada, esta prueba en la consola del navegador selecciona cada p
 await import('./herramientas/prueba-recorrido.js').then(m => m.probar())
 ```
 
+Para comprobar los tres modos, los gestos por teclado y la vuelta a la butaca después del vuelo, ejecuta también la prueba de cámara.
+
+```js
+await import('./herramientas/prueba-camara.js').then(m => m.probarCamara())
+```
+
 ## Archivos
 
 | Archivo | Contenido |
 | --- | --- |
 | `index.html`, `visor.css`, `visor.js` | Interfaz, controles táctiles y accesibilidad |
+| `camara.js` | Movimiento independiente, seguimiento del balón y fotografías |
 | `atmosfera.js` | Posición solar, nubes y entorno de los reflejos |
 | `recorrido.js`, `pasillos.js` | Selector y geometría de los pasillos escalonados |
 | `main.js` | Arranque, luces, cámara, entrada, sombras y bucle |
-| `jugador.js`, `aficion.js` | Tu personaje: movimiento, choques, zonas y acciones |
+| `jugador.js`, `aficion.js`, `accesorios.js` | Tu personaje: movimiento, choques, zonas y acciones |
 | `partido.js` | Los 22 futbolistas, la IA y la física del balón |
 | `personas.js` | Esqueleto, animaciones y materiales de las personas |
 | `multitud.js` | Público: cuerpos 3D cerca e imágenes planas lejos |
-| `estadio.js`, `fachada.js`, `cubierta.js`, `cancha.js` | Estadio: piel, gradas, cubierta, césped, marcador, túnel |
+| `estadio.js`, `fachada.js`, `cubierta.js`, `cancha.js`, `interior.js`, `iluminacion.js` | Estadio: piel, gradas, cubierta, césped, marcador, túnel |
 | `entorno.js`, `barrio.js`, `peatones.js` | Barrio: edificios, árboles, tráfico, puestos y gente |
 | `locales.js` | Restaurantes, tiendas y puertas del estadio |
 | `barrio/` | Imágenes de las fachadas: color, relieve, brillo y luz nocturna |
@@ -71,7 +91,7 @@ await import('./herramientas/prueba-recorrido.js').then(m => m.probar())
 | `gente/` | Modelos, texturas y animaciones de las personas |
 | `zona.json`, `suelo.png` | Mapa del barrio, de OpenStreetMap |
 | `coche.json` | Modelo de coche |
-| `herramientas/` | Scripts de Python con los que se generaron los datos |
+| `herramientas/` | Generación de datos y pruebas del visor |
 
 ## Fuentes y límites de la recreación
 

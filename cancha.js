@@ -236,7 +236,7 @@ export function butaca() {
 // coinciden con los huecos de G.walk y quedan libres para el personaje.
 export function escaleras(gradas, grupo, material) {
   const piezas = [], pose = new THREE.Matrix4(), giro = new THREE.Matrix4();
-  const escalon = new THREE.Color('#787b81'), borde = new THREE.Color('#ead6a0');
+  const escalon = new THREE.Color('#8a8c91'), borde = new THREE.Color('#fae6ab');
   for (const t of gradas) {
     const n = peldaños(t), paso = t.t / n;
     function tramo(cx, cz, nx, nz) {
@@ -257,7 +257,18 @@ export function escaleras(gradas, grupo, material) {
     }
     for (const p of PASILLOS) tramo(p.cx, p.cz, p.nx, p.nz);
   }
-  const m = new THREE.InstancedMesh(new THREE.BoxGeometry(), material, piezas.length);
+  // La contrahuella se oscurece junto a la huella inferior. Los cantos de
+  // contraste conservan su propio color por instancia y la misma geometría.
+  const caja = new THREE.BoxGeometry(), { position, normal, uv } = caja.attributes;
+  const color = [];
+  for (let i = 0; i < position.count; i++) {
+    const tono = normal.getY(i) > .5 ? 1 : position.getY(i) > 0 ? .9 : .53;
+    color.push(tono, tono, tono);
+    uv.setXY(i, .09 + .7 * uv.getX(i), .28 + .2 * uv.getY(i));
+  }
+  caja.setAttribute('color', new THREE.Float32BufferAttribute(color, 3));
+  material.vertexColors = true;
+  const m = new THREE.InstancedMesh(caja, material, piezas.length);
   piezas.forEach(([p, color], i) => { m.setMatrixAt(i, p); m.setColorAt(i, color); });
   m.receiveShadow = true;
   grupo.add(m);

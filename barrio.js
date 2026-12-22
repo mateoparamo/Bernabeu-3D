@@ -1,10 +1,176 @@
 // Detalle urbano. Cada generador usa su propia secuencia para mantener estable el
 // reparto de personas, tráfico y árboles al modificar el decorado.
 import * as THREE from 'three';
-import { tex, merge } from './geo.js';
+import { tex, merge, grids } from './geo.js';
 
 function random(seed) {
   return () => (seed = seed * 16807 % 2147483647) / 2147483647;
+}
+
+// Cada paño es un cuadrilátero de grids. El identificador de edificio varía el
+// acabado sin dividir el lote por materiales ni alterar la huella de los patios.
+export function walls(segments) {
+  const g = grids(segments);
+  const blocks = new Float32Array(segments.length * 4 * 3);
+  segments.forEach(({ id, height, tower }, i) => {
+    for (let j = 0; j < 4; j++) blocks.set([id, height, tower], (i * 4 + j) * 3);
+  });
+  g.setAttribute('aBlock', new THREE.BufferAttribute(blocks, 3));
+  return g;
+}
+
+// Una celda del atlas abarca una planta y un módulo de fachada. El mapa de
+// rugosidad distingue vidrio, perfiles, persianas y fábrica incluso en móvil.
+export function facade([map, emissiveMap, normalMap, roughnessMap]) {
+  const mat = new THREE.MeshStandardMaterial({
+    map, emissiveMap, emissive: '#fff', emissiveIntensity: 0, roughnessMap,
+    normalMap, normalScale: new THREE.Vector2(1.05, 1.05), side: THREE.DoubleSide
+  });
+  mat.onBeforeCompile = shader => {
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nattribute vec3 aBlock; varying vec4 vBlock;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvBlock = vec4(aBlock, position.y);');
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', '#include <common>\nvarying vec4 vBlock;')
+      .replace('#include <emissivemap_fragment>', `
+        #include <emissivemap_fragment>
+        vec2 bay = 8.0 * vMapUv;
+        vec2 slot = fract(bay);
+        float finish = fract((vBlock.x + 1.) * .618034);
+        vec2 seed = fract((floor(bay) + vBlock.x) * vec2(.31831, .41321));
+        float lit = fract(41.7 * (seed.x + .21) * (seed.y + .17));
+        float glazing = 1. - smoothstep(.19, .48, roughnessFactor);
+        float fromRoof = vBlock.y - vBlock.w;
+        vec3 paint = mix(vec3(.71,.74,.79), vec3(1.16,1.08,.96), finish);
+        diffuseColor.rgb *= mix(paint, vec3(1.), glazing);
+        totalEmissiveRadiance *= .28 + 1.23 * lit;
+
+        // Distinción aproximada de las tres torres. Suavizar las lamas al
+        // ocupar menos de un píxel evita destellos durante la vista aérea.
+        vec2 aa = clamp(fwidth(bay), vec2(.001), vec2(.4));
+        if (vBlock.z > .5) {
+          float pane = 0.;
+          vec3 surround;
+          if (vBlock.z < 1.5) {
+            // Europa: vidrio frío y bandas metálicas.
+            pane = smoothstep(.12-aa.y, .12+aa.y, min(slot.y, 1.-slot.y));
+            surround = vec3(.34,.38,.42);
+          } else if (vBlock.z < 2.5) {
+            // Picasso: montantes blancos continuos.
+            float rib = abs(fract(bay.x * 2.) - .5);
+            pane = 1. - smoothstep(.245-aa.x, .245+aa.x, rib);
+            surround = vec3(.78,.78,.74);
+          } else {
+            // Antigua torre del BBVA: franjas de acero patinado.
+            pane = smoothstep(.21-aa.y, .21+aa.y, min(slot.y, 1.-slot.y));
+            surround = vec3(.27,.094,.049);
+          }
+          diffuseColor.rgb = mix(surround, vec3(.019,.046,.069) + .21 * diffuseColor.rgb, pane);
+          totalEmissiveRadiance *= pane;
+          roughnessFactor = mix(.48,.16,pane);
+          glazing = pane;
+        }
+
+        // Paralaje detrás del cristal. Proyectar el rayo sobre las paredes
+        // de un volumen por vano. La luz interior conserva la máscara de
+        // las persianas y los marcos del atlas original.
+        if (glazing > .01) {
+          vec3 eye = normalize(vViewPosition);
+          vec3 upWall = viewMatrix[1].xyz;
+          vec3 along = cross(upWall, nonPerturbedNormal);
+          float depth = 1.55 + 1.4 * lit;
+          vec2 offset = vec2(dot(eye, along), dot(eye, upWall));
+          offset *= depth / max(.1, dot(eye, nonPerturbedNormal));
+          vec2 rear = abs((slot - .5) - offset / vec2(3.7,3.05));
+          float back = 1. - smoothstep(.45, .55, max(rear.x,rear.y));
+          float side = smoothstep(-.05, .05, rear.x - rear.y);
+          float light = mix(.72 - .29 * side, 1., back);
+          float closeUp = 1. - smoothstep(85., 180., length(vViewPosition));
+          float room = mix(.8, light, closeUp);
+          vec3 tint = mix(vec3(.012,.026,.043), vec3(.047,.064,.073), lit);
+          diffuseColor.rgb = mix(diffuseColor.rgb, (diffuseColor.rgb + tint) * room, glazing);
+          totalEmissiveRadiance *= mix(1., room, glazing);
+          metalnessFactor = .19 * glazing;
+          roughnessFactor = max(.13, roughnessFactor);
+        }
+        float baseShade = .62 + .38 * smoothstep(0., 13., vBlock.w);
+        float edgeShade = .57 + .43 * smoothstep(.06, .46, fromRoof);
+        diffuseColor.rgb *= baseShade * edgeShade;`);
+  };
+  return mat;
+}
+
+export function storefront([map, emissiveMap]) {
+  const mat = new THREE.MeshStandardMaterial({
+    map, emissiveMap, emissive: '#fff', emissiveIntensity: 0, roughness: .8, side: THREE.DoubleSide
+  });
+  mat.onBeforeCompile = shader => {
+    shader.fragmentShader = shader.fragmentShader.replace('#include <emissivemap_fragment>', `
+      #include <emissivemap_fragment>
+      // La imagen nocturna delimita los paños de cristal de los portales.
+      float glass = smoothstep(.001, .018, dot(emissiveColor.rgb, vec3(.3333)));
+      roughnessFactor = mix(.8, .16, glass);
+      metalnessFactor = .19 * glass;
+      float curb = .56 + .44 * smoothstep(.0, .13, vMapUv.y);
+      float cornice = 1. - .47 * smoothstep(.74, .99, vMapUv.y);
+      diffuseColor.rgb *= curb * cornice;
+    `);
+  };
+  return mat;
+}
+
+// Los barrotes se recortan en tres planos por balcón. A través de ellos se
+// ven las persianas, las ventanas iluminadas y la sombra del propio forjado.
+export function railings(inst, balconies, guards) {
+  const bars = tex(512, 128, g => {
+    g.fillStyle = '#494945';
+    for (let x = 0; x < 512; x += 16) {
+      g.fillRect(x, 0, 4, 128);
+      g.fillStyle = '#96948d';
+      g.fillRect(x, 0, 1, 128);
+      g.fillStyle = '#494945';
+    }
+    for (const y of [0, 11, 120]) g.fillRect(0, y, 512, y ? 4 : 7);
+    g.fillStyle = '#b2afa7';
+    g.fillRect(0, 0, 512, 2);
+  }, { clamp: true });
+  const side = sign => {
+    const piece = new THREE.PlaneGeometry(1, 1).rotateY(sign * Math.PI / 2).translate(sign * .5, .5, 0);
+    const uv = piece.attributes.uv;
+    for (let i = 0; i < uv.count; i++) uv.setX(i, uv.getX(i) * .375);
+    return piece;
+  };
+  const geometry = merge([new THREE.PlaneGeometry(1, 1).translate(0, .5, .5), side(-1), side(1)]);
+  const material = new THREE.MeshStandardMaterial({
+    map: bars, roughness: .48, metalness: .33, alphaTest: .32, side: THREE.DoubleSide
+  });
+  const matrix = new THREE.Matrix4(), scale = new THREE.Vector3();
+  inst(geometry, material, balconies.concat(guards), (mesh, [x, y, z, angle, width], i) => {
+    matrix.makeRotationY(angle).scale(scale.set(width || 2.97, .98, width ? .21 : 1.13));
+    mesh.setMatrixAt(i, matrix.setPosition(x, y + .06, z));
+  }, false);
+}
+
+export function awning() {
+  const map = tex(256, 128, g => {
+    const shade = g.createLinearGradient(0, 0, 0, 128);
+    shade.addColorStop(0, '#898989');
+    shade.addColorStop(.24, '#eee');
+    shade.addColorStop(1, '#fff');
+    g.fillStyle = shade;
+    g.fillRect(0, 0, 256, 128);
+    for (let x = 0; x < 256; x += 32) {
+      g.fillStyle = '#271a0e44';
+      g.fillRect(x, 0, 1, 128);
+      g.fillStyle = '#69583f28';
+      g.fillRect(x + 2, 0, 15, 128);
+    }
+  });
+  const geometry = merge([
+    new THREE.PlaneGeometry(2.9, 1.5).rotateX(-1.05).translate(0, 2.35, .05),
+    new THREE.PlaneGeometry(2.9, .18).translate(0, 1.89, .7)
+  ]);
+  return [geometry, new THREE.MeshStandardMaterial({ map, roughness: .94, side: THREE.DoubleSide })];
 }
 
 // Baldosas, juntas de dilatación y registros en las azoteas planas.

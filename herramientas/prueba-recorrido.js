@@ -46,7 +46,7 @@ export function probar() {
     contexto = 'túnel';
     $('mapa').click();
     $('tunel').click();
-    comprobar(Y.reg === 'tunel' && Y.fp, 'Entrada incorrecta');
+    comprobar(Y.reg === 'tunel' && Y.group.visible !== Y.fp, 'Entrada incorrecta');
     mover(1, 240);
     comprobar(Y.reg === 'grada' && Y.nivel === 0, 'No llega a la grada baja');
     return { niveles: TIERS.length, recorridos, tunel: true };

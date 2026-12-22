@@ -200,3 +200,79 @@ body > #carga {
 @media (min-width: 1161px) { #ubicacion { max-width: calc(50% - 368px) } }
 @media (min-width: 616px) and (max-width: 745px) { #panel button { padding: 0 10px } }
 @media (max-width: 385px) { #panel button { font-size: 11px } }
+
+/* Selección de cámara y controles de vuelo */
+#objetivo { padding: 0 15px; font-size: 15px }
+#objetivo i:first-child { color: var(--oro) }
+#objetivo i:last-child,#objetivo i:last-child svg { width: 15px; height: 15px }
+#objetivo[aria-expanded=true] i:last-child { transform: rotate(180deg) }
+#camaras {
+  top: calc(var(--cima) + 58px); right: var(--borde); gap: 5px;
+  max-height: calc(100dvh - var(--cima) - 74px); width: min(332px,calc(100vw - 28px));
+  padding: 14px;
+}
+#camaras h2 { margin: 4px 10px 7px }
+#camaras [data-modo] { padding: 11px; border-radius: 14px; justify-content: start; gap: 13px; text-align: left }
+#camaras small { display: block; font-size: 13px; font-weight: 400 }
+#camaras [aria-pressed=true] { background: #ffce801c; color: var(--oro) }
+#camaras [aria-pressed=true]::after { content: '✓'; margin-left: auto }
+#captura { background: #ffffff10; border-radius: 14px; margin-top: 6px }
+#altura, #vuelo button,body > #gestos {
+  background: #111925ed; border: var(--linea); box-shadow: 0 5px 22px #0002;
+}
+#altura {
+  right: var(--borde); top: 50%; transform: translateY(-50%);
+  display: grid; min-width: 52px; border-radius: 30px; text-align: center;
+}
+#altura button { touch-action: none; user-select: none; -webkit-user-select: none }
+#altura button:active { background: #ffffff26 }
+#altura output { color: var(--oro); font-size: 12px; font-weight: 600 }
+#vuelo { display: flex; flex-wrap: wrap; gap: 7px; justify-content: center }
+#vuelo [aria-pressed=true], #vuelo #volver { background: var(--oro); color: #141821 }
+body > #gestos { flex-direction: column; width: min(438px,calc(100vw - 24px)); gap: 5px; padding: 10px; border-radius: 23px; z-index: 2; overflow-y: auto; max-height: calc(100dvh - var(--pie) - 145px); flex-wrap: nowrap }
+#listaGestos { display: grid; grid-template-columns: repeat(2,1fr); gap: 4px }
+#gestos button { border: 0; border-radius: 12px; background: transparent; padding: 6px 10px; font-size: 15px; line-height: 1.2; box-shadow: none; backdrop-filter: none; -webkit-backdrop-filter: none }
+#listaGestos button { justify-content: flex-start; text-align: left }
+#gestos kbd { font: 500 13px Outfit,sans-serif; padding: 3px 6px; border-radius: 6px; background: #ffffff12; color: var(--oro) }
+#gestos #camara { color: var(--oro); background: #ffffff0f }
+#gestos button:hover,#captura:hover { background-color: #ffffff1a }
+.limpio #altura,.abierto #altura { display: none }
+#postal { background: #111b29; border: var(--linea); border-radius: 18px; padding: 10px }
+#postal::backdrop { background: #050912cf }
+#postal canvas { max-width: 85vw; max-height: 72dvh; display: block; border-radius: 10px; margin: auto }
+#postal div { display: flex; gap: 10px; justify-content: center; align-items: center; margin-top: 10px }
+#postal a { padding: 11px 16px; background: var(--oro); border-radius: 22px; color: #10141f; font-weight: 600; text-decoration: none }
+#postal a:not([href]) { opacity: .6; pointer-events: none }
+@media (max-width: 1070px) {
+  #marca { top: calc(var(--cima) + 51px) }
+}
+@media (max-width: 900px) {
+  #barraSuperior #objetivo { padding: 0 }
+  #objetivo span,#objetivo i:last-child { display: none }
+}
+@media (max-width: 800px) {
+  #vuelo { flex-direction: column; align-items: end }
+  body > #gestos { max-height: calc(100dvh - var(--pie) - 220px) }
+  #altura { top: 41% }
+}
+@media (max-width: 420px) {
+  #gestos button { font-size: 14px; padding-inline: 8px }
+  header img { width: 31px }
+  #barraSuperior { gap: 4px }
+}
+@media (max-width: 377px) {
+  header img { display: none }
+  #tiempo { padding: 0 8px }
+  #barraSuperior button { min-width: 34px }
+}
+@media (max-width: 339px) {
+  h1 { font-size: 19px }
+  #tiempo i:first-child { display: none }
+}
+@media (max-height: 500px) {
+  #altura { right: 12px; top: 45% }
+  #vuelo { flex-direction: row; max-width: calc(100vw - 232px); margin-right: 60px }
+  #vuelo button { font-size: 13px; min-height: 35px; padding-inline: 11px }
+  body > #gestos { max-height: calc(100dvh - 124px); bottom: 116px; max-width: calc(100vw - 24px) }
+}
+#gestos #ola { background: var(--oro); color: #141821; font-weight: 600 }

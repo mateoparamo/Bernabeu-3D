@@ -7,10 +7,11 @@ import { GTAOPass } from 'three/addons/postprocessing/GTAOPass.js';
 import { Reflector } from 'three/addons/objects/Reflector.js';
 import * as G from './geo.js';
 import { stadium } from './estadio.js';
+import { vueloLibre, album } from './camara.js';
 import { recorrido } from './recorrido.js';
 import { avance } from './pasillos.js';
 import { visor, reloj } from './visor.js';
-import { sky, solMadrid, minutosMadrid } from './atmosfera.js';
+import { sky, solMadrid, minutosMadrid, reflejosUrbanos } from './atmosfera.js';
 import { city, fachadas, GU } from './entorno.js';
 import { sound } from './sonido.js';
 import { people, uTP } from './personas.js';
@@ -49,7 +50,7 @@ async function start(saved) {
   await say('Montando la piel de acero y las gradas', 20); const E = stadium({ low }); scene.add(E.group);
   st0 = true; await say('Llega la gente', 66 + ph * 14); const [zone, ground, coche, fach, P] = await datos; ground.anisotropy = 4;
   await say('Levantando el barrio', 82); const C = city({ low, zone, ground, coche, fach }); scene.add(C.group);
-  await say('Llenando el estadio', 90); const Q = new Multitud(P, { low, R }); C.poblar(Q); E.poblar(Q); const SO = sound();
+  await say('Llenando el estadio', 90); const Q = new Multitud(P, { low, R }); C.poblar(Q); E.poblar(Q); Q.finReparto(); const SO = sound();
   const near = zone.e.filter(e => hypot(...e[5]) < 520).map(e => { const P = e[0]; let a = 1e9, b = -1e9, c = 1e9, d = -1e9; for (const [x, z] of P) { a = min(a, x); b = max(b, x); c = min(c, z); d = max(d, z); } return [P, a, b, c, d]; }), inB = (x, z) => near.some(([P, a, b, c, d]) => { if (x < a || x > b || z < c || z > d) return false; let q = false; for (let i = 0, j = P.length - 1; i < P.length; j = i++) if (P[i][1] > z !== P[j][1] > z && x < (P[j][0] - P[i][0]) * (z - P[i][1]) / (P[j][1] - P[i][1]) + P[i][0]) q = !q; return q; });
   const M = new Partido(P, { SO, low, score: () => pinta() }); E.gear.add(M.group); M.onmsg = t => aviso(t, 2600); M.start();
   const Y = new Jugador(P, E, C, { inB, ST: C.ST, bares: C.bares }); scene.add(Y.group);
@@ -58,7 +59,7 @@ async function start(saved) {
   // ---- Luces
   const sun = new THREE.DirectionalLight('#fff', 3); sun.castShadow = true; sun.shadow.mapSize.set(low ? 2048 : 4096, low ? 2048 : 4096); Object.assign(sun.shadow.camera, { left: -215, right: 215, top: 190, bottom: -190, near: 50, far: 900 }); sun.shadow.bias = -.0004; sun.shadow.normalBias = low ? .21 : .12; sun.shadow.radius = 1.65; sun.shadow.autoUpdate = false; scene.add(sun, sun.target);
   const viv = new THREE.DirectionalLight('#fff', 0); viv.castShadow = true; viv.shadow.mapSize.set(low ? 1024 : 2048, low ? 1024 : 2048); const VR = low ? 16 : 26; Object.assign(viv.shadow.camera, { left: -VR, right: VR, top: VR, bottom: -VR, near: 1, far: 160 }); viv.shadow.bias = -.0006; viv.shadow.normalBias = .03; scene.add(viv, viv.target); const sdir = new THREE.Vector3(0, 1, 0);
-  const pm = new THREE.PMREMGenerator(R), envS = new THREE.Scene(), sk2 = sky(); envS.add(sk2.mesh); sk2.u.env.value = 1;
+  const pm = new THREE.PMREMGenerator(R), envS = new THREE.Scene(), sk2 = sky(); envS.add(sk2.mesh, reflejosUrbanos(zone, C.torres, sk2)); sk2.u.env.value = 1;
   const inS = new THREE.Scene(), B = (c, w, h, d, x, y, z) => { const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), new THREE.MeshBasicMaterial({ color: c, side: THREE.DoubleSide })); m.position.set(x, y, z); inS.add(m); return m.material.color; };
   const eW = B('#fff', 20, 8, 16, 0, 1, 0), eO = B('#fff', 9, .1, 6.4, 0, 4.9, 0), eF = B('#fff', 14, .1, 11, 0, -2.9, 0), eL = [B('#fff', 12, .12, .7, 0, 4.7, 3.9), B('#fff', 12, .12, .7, 0, 4.7, -3.9), B('#fff', .7, .12, 7, 6.5, 4.7, 0), B('#fff', .7, .12, 7, -6.5, 4.7, 0)];
   let rtO, rtI, expo = [1, 1], wet = 0, dentro = false;
@@ -111,6 +112,8 @@ async function start(saved) {
   const V = (x, y, z) => new THREE.Vector3(x, y, z), port = () => innerWidth / innerHeight < .8;
   const c = { mode: 'orbit', tg: V(0, 24, 0), d: 330, yaw: .5, pit: .42, pos: V(0, 2, 0), fov: 42 };
   const look = (pos, to) => { const d = to.clone().sub(pos).normalize(); return { mode: 'look', pos, yaw: Math.atan2(-d.x, -d.z), pit: Math.asin(d.y) }; };
+  const vuelo = vueloLibre();
+  let preferencia = null, regreso = null;
   const pie = () => ({ mode: 'pie', fov: port() ? 74 : 60 });
   const aerial = () => {
     const aspect = innerWidth / innerHeight;
@@ -122,7 +125,7 @@ async function start(saved) {
     calle: () => { Y.sit = Y.act = null; Y.reg = 'calle'; Y.p.set(-17, 0, 134); Y.ry = Y.yaw = -.85; Y.pit = .247; Y.fp = false; Y.v = 0; return { ...pie(), fov: port() ? 78 : 65 }; },
     grada: () => { Y.irPasillo(0,35.4,49,7); Y.yaw = .28; return pie(); },
     campo: () => { Y.sit = null; Y.reg = 'campo'; Y.p.set(6, .03, 33); Y.yaw = .3; Y.pit = 0; Y.ry = 0; Y.fp = false; juega(true); return { mode: 'juego', fov: port() ? 66 : 50 }; } };
-  const names = { aerea: 'Vista aérea', calle: 'En la explanada, junto a la Castellana', grada: 'En la grada baja', campo: 'Juegas con el equipo de blanco', tunel: 'Túnel de acceso · Simulación', cesped: 'Sobre el césped' };
+  const names = { libre: 'Cámara libre', aerea: 'Vista aérea', calle: 'En la explanada, junto a la Castellana', grada: 'En la grada baja', campo: 'Juegas con el equipo de blanco', tunel: 'Túnel de acceso · Simulación', cesped: 'Sobre el césped' };
   function seatView(i, k, x, z) { const t = TIERS[i], d = t.d + k * t.t + .5; let best = null, bd = 1e9; G.walk(d, E.seatStep, (X, Z, nx, nz, ais) => { const q = hypot(X - x, Z - z); if (!ais && q < bd) { bd = q; best = [X, Z, nx, nz]; } }); const [X, Z, nx, nz] = best, p = V(X - nx * .05, t.y + k * t.r + 1.25, Z - nz * .05); info(i, k, p); return { ...look(p, V(X * .1, i > 1 ? 4 : 2, Z * .1)), seat: true, nivel: i, fila: k }; }
   function info(i, k, p) { $('#dato').innerHTML = `<b>${TIERS[i].name}, fila ${k + 1}</b><span>A ${Math.round(hypot(p.x, p.z))} m del centro del campo y ${Math.round(p.y)} m de altura</span>`; }
   let fly = null, idle = 0; const jc = V(0, 8, 60), jl = V(0, 0, 0), e0 = new THREE.Euler(0, 0, 0, 'YXZ'), m0 = new THREE.Matrix4(), up = V(0, 1, 0);
@@ -142,11 +145,17 @@ async function start(saved) {
   const pose = (s, dt = .016, snap) => { if (s.mode === 'pie') { const [p, q] = Y.camara(cam, dt, snap); return [p.clone(), q.clone()]; } if (s.mode === 'juego') { const b = M.b.p, me = M.me, fx = me ? lerp(b.x, me.x, .5) : b.x, fz = me ? lerp(b.z, me.z, .5) : b.z, a = snap ? 1 : min(1, dt * 3.2); jl.x += (fx + 3 - jl.x) * a; jl.z += (fz * .85 - jl.z) * a; jc.set(clamp(jl.x, -44, 44), port() ? 13 : 10, jl.z + (port() ? 16 : 16.5)); return [jc.clone(), new THREE.Quaternion().setFromRotationMatrix(m0.lookAt(jc, V(clamp(jl.x, -47, 47), .6, jl.z - 1.5), up))]; } const p = V(), q = new THREE.Quaternion(); if (s.mode === 'orbit') { const angle = inclinacion(s); p.set(sin(s.yaw) * cos(angle), sin(angle), cos(s.yaw) * cos(angle)).multiplyScalar(s.d).add(s.tg); e0.set(-angle, s.yaw, 0); } else { p.copy(s.pos); e0.set(s.pit, s.yaw, 0); } return [p, q.setFromEuler(e0)]; };
   const isIn = p => p.y < 54 && hypot(p.x, p.z) < G.rad(Math.atan2(-p.z, p.x)) * .93;
   function go(s, ms = 2600, cut) { const p0 = cam.position.clone(), q0 = cam.quaternion.clone(), f0 = cam.fov; c.seat = false; Object.assign(c, s); $('#dato').hidden = !c.seat; if (s.mode !== 'juego') juega(false);
-    Y.group.visible = s.mode === 'pie';
+    vuelo.parar();
+    vuelo.mando.seguir = false;
+    if (s.mode !== 'libre') regreso = null;
+    if (s.mode === 'pie' && preferencia !== null) Y.fp = preferencia;
+    Y.group.visible = s.mode === 'pie' && !Y.fp;
+    if (bub) { bub = null; $('#globo').hidden = true; }
+    abre(false);
     hay = null;
     uTm = 1;
     $('#usa').dataset.k = '';
-    if (s.mode !== 'pie') {
+    if (s.mode !== 'pie' && s.mode !== 'libre') {
       Y.sit = null;
       E.reserva = s.seat ? { x: s.pos.x, y: s.pos.y - 1.25, z: s.pos.z } : null;
     }
@@ -168,31 +177,244 @@ async function start(saved) {
     const centro = Y.pasilloYaw ?? 0, d = Y.yaw - centro;
     Y.yaw = centro + clamp(Math.atan2(sin(d), cos(d)), -limite, limite);
   };
-  let hay = null; const usa = () => { const h = hay; if (jugando) return salir(); if (!h) return; const [k, , x] = h; if (k === 'bufanda') { Y.scarf = true; Y.gesto('saluda'); aviso('Bufanda comprada: ya la llevas puesta'); } else if (k === 'quita') { Y.scarf = false; aviso('Bufanda guardada'); } else if (k === 'habla') { C.hablar(x); Y.ry = Math.atan2(-(x.x - Y.p.x), -(x.z - Y.p.z)); Y.gesto('habla'); Y.act.d = 3; globo(x, Y.frase()); } else if (k === 'bar') { Y.gesto('bebe'); aviso((x.cafe ? 'Tu café, en ' : 'Marchando una caña en ') + x.n); } else if (k === 'sienta') { Y.sienta(); Y.pit = -Math.atan2(Y.p.y + 1.25, hypot(Y.p.x,Y.p.z)); limitarGiro(1); cercaT = 9; setTimeout(() => { if (Y.sit) { Y.fp = true; cercaT = 9; aviso('Disfruta del partido. Puedes aplaudir o animar'); } }, calm ? 0 : 1500); } else if (k === 'levanta') { Y.fp = false; Y.levanta(); cercaT = 9; } else if (k === 'campo') { Y.reg = 'campo'; Y.p.set(Y.p.x, 1.6, 39.6); Y.ry = Y.yaw = 0; aviso('Estás en el césped del Bernabéu'); reg('campo'); } else if (k === 'sube') { Y.irPasillo(0,35.4,43.4,1); Y.yaw = Y.ry = PI; reg('grada'); } else if (k === 'juega') { c.fov = port() ? 66 : 50; go({ mode: 'juego', fov: port() ? 66 : 50 }, 900); jl.set(M.b.p.x, 0, M.b.p.z); juega(true); mark('campo'); } };
+  let hay = null;
+  function usa() {
+    if (jugando) return salir();
+    if (!hay || c.mode !== 'pie' || fly) return;
+    const [k, , x] = hay;
+    if (k === 'bufanda') {
+      Y.scarf = true;
+      Y.gesto('saluda');
+      aviso('Ya llevas la bufanda puesta');
+    } else if (k === 'quita') {
+      Y.scarf = false;
+      aviso('Bufanda guardada');
+    } else if (k === 'habla') {
+      C.hablar(x);
+      Y.ry = Math.atan2(Y.p.x - x.x, Y.p.z - x.z);
+      Y.gesto('habla');
+      Y.act.d = 3;
+      globo(x, Y.frase());
+    } else if (k === 'bar') {
+      Y.gesto('bebe');
+      aviso((x.cafe ? 'Tu café, en ' : 'Marchando una caña en ') + x.n);
+    } else if (k === 'sienta' && !Y.sit) {
+      Y.sienta();
+      const asiento = Y.sit;
+      Y.pit = -Math.atan2(Y.p.y + 1.25, hypot(Y.p.x,Y.p.z));
+      limitarGiro(1);
+      cercaT = 9;
+      setTimeout(() => {
+        if (!asiento || Y.sit !== asiento || asiento.out || c.mode !== 'pie') return;
+        if (preferencia === null) vistaPersona(true);
+        aviso('Disfruta del partido. Puedes aplaudir o animar');
+      }, calm ? 0 : 1500);
+    } else if (k === 'levanta') {
+      vistaPersona(preferencia ?? false);
+      Y.levanta();
+    } else if (k === 'campo') {
+      Y.reg = 'campo';
+      Y.p.set(Y.p.x, 1.6, 39.6);
+      Y.ry = Y.yaw = 0;
+      aviso('Estás en el césped del Bernabéu');
+      reg('campo');
+    } else if (k === 'sube') {
+      Y.irPasillo(0,35.4,43.4,1);
+      vistaPersona(preferencia ?? false);
+      Y.yaw = Y.ry = PI;
+      reg('grada');
+    } else if (k === 'juega') {
+      go({ mode: 'juego', fov: port() ? 66 : 50 }, 900);
+      jl.set(M.b.p.x, 0, M.b.p.z);
+      juega(true);
+      mark('campo');
+    }
+    uTm = 1;
+  }
   const salir = () => { const m = M.me; if (m) { Y.p.set(clamp(m.x, -50, 50), .03, clamp(m.z, -33, 36)); Y.ry = Y.yaw = m.ry; } Y.reg = 'campo'; Y.pit = 0; go(pie(), 900); mark('cesped'); };
   const reg = r => { cercaT = 9; if (c.mode === 'pie') { st.view = r; $('#vista').textContent = { calle: names.calle, tunel: names.tunel, grada: names.grada, campo: names.cesped }[r]; } }; Y.onreg = r => { reg(r); if (r === 'grada') aviso('Baja por las escaleras y elige asiento', 3400); if (r === 'tunel') aviso('Acceso simulado a la grada baja', 1800); };
-  Y.onfoto = () => setTimeout(() => { const f = $('#flash'); f.classList.remove('ya'); void f.offsetWidth; f.classList.add('ya'); SO.kick(2); }, 2600);
-  for (const [k, t] of GESTOS) { const b = document.createElement('button'); b.textContent = t; b.onclick = () => { gesto(k); if (touch) abre(false); }; $('#gestos').append(b); } const gesto = k => { if (jugando || c.mode !== 'pie') return; if (Y.fp && !Y.sit) Y.fp = false; Y.gesto(k); if (/anima|aplaude/.test(k)) M.fiesta = max(M.fiesta || 0, .1); };
+  const fotos = album($('#lienzo'), aviso);
+  function foto() {
+    abre(false);
+    keys.clear();
+    vuelo.parar();
+    fotos.pedir();
+    const f = $('#flash');
+    f.classList.remove('ya');
+    void f.offsetWidth;
+    f.classList.add('ya');
+    SO.kick(2);
+  }
+  // El móvil fotografía lo que ve el personaje. La cámara del menú
+  // conserva en cambio el encuadre completo, también en tercera persona.
+  let fotoDesdeMovil = false;
+  Y.onfoto = () => {
+    fotoDesdeMovil = true;
+    foto();
+  };
+  $('#captura').onclick = foto;
+
+  function iniciarOla() {
+    if (c.mode !== 'pie' || fly || Y.reg !== 'grada') return;
+    abre(false);
+    if (E.ola.x >= 0) { aviso('La ola ya está recorriendo la grada'); return; }
+    E.ola.set(0, Math.atan2(Y.p.z, Y.p.x)/TAU);
+    Y.gesto(Y.sit ? 'aplaude' : 'anima2');
+    SO.roar(.55);
+    cercaT = 9;
+    aviso('¡La ola sale de tu sector!');
+  }
+  $('#ola').onclick = iniciarOla;
+  function gesto(k) {
+    if (jugando || c.mode !== 'pie' || fly) return;
+    Y.gesto(k);
+    if (k === 'saluda' && Y.reg === 'calle') {
+      const vecino = C.saludar(Y.p, Y.yaw, cam);
+      if (vecino) {
+        Y.ry = Math.atan2(Y.p.x - vecino.x, Y.p.z - vecino.z);
+        globo(vecino, '¡Hola!', 1800);
+      }
+    }
+    if (/anima|aplaude/.test(k)) M.fiesta = max(M.fiesta || 0, .1);
+    abre(false);
+  }
+  GESTOS.forEach(([k, t], i) => {
+    const b = document.createElement('button');
+    const tecla = (i + 1) % 10;
+    b.dataset.gesto = k;
+    b.setAttribute('aria-keyshortcuts', tecla);
+    b.textContent = t;
+    if (!touch) {
+      const key = document.createElement('kbd');
+      key.textContent = tecla;
+      b.prepend(key);
+    }
+    b.onclick = () => gesto(k);
+    $('#listaGestos').append(b);
+  });
   function abre(v) {
+    $('#ola').hidden = Y.reg !== 'grada';
     $('#gestos').hidden = !v;
     $('#acciones').setAttribute('aria-expanded', v);
   }
   $('#acciones').onclick = () => abre($('#gestos').hidden);
-  function cambiarCamara() {
-    if (c.mode !== 'pie' || fly) return;
-    Y.fp = !Y.fp;
+  document.addEventListener('pointerdown', e => {
+    if (!e.target.closest('#gestos,#acciones')) abre(false);
+  });
+
+  function vistaPersona(primera) {
+    Y.fp = primera;
+    Y.group.visible = c.mode === 'pie' && !primera;
     cercaT = 9;
-    abre(false);
-    aviso(Y.fp ? 'Primera persona' : 'Tercera persona', 1200);
+    ui();
   }
+  function modoCamara(modo) {
+    wake();
+    abre(false);
+    keys.clear();
+    if (modo === 'libre') {
+      if (c.mode === 'libre') return;
+      if (c.mode === 'juego') salir();
+      regreso = { vista: st.view, titulo: $('#vista').textContent, estado: { ...c }, fp: Y.fp };
+      go(vuelo.desde(cam), 0, true);
+      mark('libre');
+      return;
+    }
+    const primera = modo === 'primera';
+    preferencia = primera;
+    if (c.mode === 'libre' && regreso?.estado.mode === 'pie') {
+      const r = regreso;
+      go(r.estado, 0, true);
+      mark(r.vista);
+      $('#vista').textContent = r.titulo;
+    } else if (c.mode === 'juego') {
+      salir();
+    } else if (c.mode !== 'pie') {
+      const v = isIn(cam.position) ? 'grada' : 'calle';
+      go(VIEWS[v](), 950);
+      mark(v);
+    }
+    vistaPersona(primera);
+    aviso(primera ? 'Primera persona' : 'Con personaje', 1200);
+  }
+  function volver() {
+    if (regreso && regreso.estado.mode !== 'pie') {
+      const r = regreso;
+      keys.clear();
+      go(r.estado, 0, true);
+      mark(r.vista);
+      $('#vista').textContent = r.titulo;
+      return;
+    }
+    modoCamara((regreso?.fp ?? preferencia) ? 'primera' : 'tercera');
+  }
+  function cambiarCamara() {
+    if (c.mode === 'libre') return volver();
+    modoCamara(c.mode === 'pie' && Y.fp ? 'tercera' : 'primera');
+  }
+  for (const b of $$('[data-modo]')) b.onclick = () => modoCamara(b.dataset.modo);
   $('#camara').onclick = cambiarCamara;
+  $('#volver').onclick = volver;
+  function seguimiento(v) {
+    vuelo.mando.seguir = v;
+    $('#seguir').setAttribute('aria-pressed', v);
+    $('#seguir').textContent = v ? 'Dejar de seguir' : 'Seguir balón';
+  }
+  function sobreCampo() {
+    if (st.pitchTo) pitchBy(false, 900);
+    vuelo.parar();
+    seguimiento(false);
+    c.pos.set(-24, 9.5, 24);
+    c.fov = port() ? 77 : 63;
+    vuelo.enfocar(c, V(0, 0, 0), 1);
+    cercaT = 9;
+  }
+  $('#pista').onclick = sobreCampo;
+  $('#seguir').onclick = () => {
+    if (!isIn(c.pos) || st.pitchTo) sobreCampo();
+    seguimiento(!vuelo.mando.seguir);
+    if (vuelo.mando.seguir) vuelo.enfocar(c, M.b.p, 1);
+  };
+  for (const [id, sentido] of [['subir',1],['bajar',-1]]) {
+    const b = $('#' + id);
+    b.onpointerdown = e => {
+      b.setPointerCapture(e.pointerId);
+      vuelo.mando.altura = sentido;
+    };
+    b.onlostpointercapture = b.onpointerup = b.onpointercancel = () => {
+      if (vuelo.mando.altura === sentido) vuelo.mando.altura = 0;
+    };
+    b.onclick = e => {
+      if (!e.detail) c.pos.y = clamp(c.pos.y + sentido, .35, 360);
+    };
+  }
   function ui() {
-    const orbit = c.mode === 'orbit';
+    const orbit = c.mode === 'orbit', libre = c.mode === 'libre';
+    const p = c.mode === 'pie' && !fly, j = c.mode === 'juego';
+    const modo = libre ? 'libre' : c.mode === 'pie' ? Y.fp ? 'primera' : 'tercera' : null;
+    for (const b of $$('[data-modo]')) b.setAttribute('aria-pressed', b.dataset.modo === modo);
+    $('#objetivo span').textContent = ({ libre: 'Cámara libre', primera: 'Primera persona', tercera: 'Con personaje' })[modo] ?? 'Cámara';
     $('#orbita').hidden = !orbit;
     $('#guia').textContent = orbit ? (touch ? 'Arrastra para girar · Pellizca para acercar' : 'Arrastra para girar · Rueda para acercar') :
+      libre ? (touch ? 'Usa la palanca y las flechas de altura' : 'W A S D para volar · E subir · Q bajar') :
       c.mode === 'look' ? 'Elige otra butaca en la grada' :
-      c.mode === 'pie' && !touch && innerWidth <= 1160 ? 'W A S D para andar · Arrastra para mirar' : '';
-    const p = c.mode === 'pie' && !fly, j = c.mode === 'juego'; $('#mando').hidden = !(p || j); $('#acciones').hidden = !p; if (!p) abre(false); $('#jbot').hidden = $('#marca').hidden = !j; $('#palanca').hidden = !((p || j) && touch); $('#ayuda').hidden = touch || !(p || j) || Date.now() - t00 > 45000 && ayVista; $('#ayuda').innerHTML = j ? '<b>W A S D</b> moverte <b>Mayús</b> esprintar <b>J</b> pasar o cambiar <b>Espacio</b> tirar <b>E</b> salir' : '<b>W A S D</b> andar <b>Mayús</b> correr <b>Ratón</b> mirar <b>E</b> usar <b>1-7</b> gestos <b>V</b> cámara'; $('#usa').hidden = !(j || (p && hay)); if (j) $('#usa').textContent = 'Dejar de jugar'; }
+      p && !touch && innerWidth <= 1160 ? 'W A S D para andar · Arrastra para mirar' : '';
+    $('#mando').hidden = !(p || j || libre);
+    $('#acciones').hidden = !p;
+    if (!p) abre(false);
+    $('#jbot').hidden = $('#marca').hidden = !j;
+    $('#altura').hidden = $('#vuelo').hidden = !libre;
+    if (libre) {
+      seguimiento(vuelo.mando.seguir);
+      $('#volver').textContent = regreso?.estado.mode === 'pie' ? 'Volver a pie' : 'Volver a la vista';
+    }
+    $('#palanca').hidden = !((p || j || libre) && touch);
+    $('#ayuda').hidden = touch || !(p || j) || Date.now() - t00 > 45000 && ayVista;
+    $('#ayuda').innerHTML = j ? '<b>W A S D</b> moverte <b>Mayús</b> esprintar <b>J</b> pasar o cambiar <b>Espacio</b> tirar <b>E</b> salir' :
+      '<b>W A S D</b> andar <b>Mayús</b> correr <b>E</b> usar <b>1–0</b> gestos <b>V</b> cámara <b>F</b> volar';
+    $('#usa').hidden = !(j || (p && hay));
+    if (j) $('#usa').textContent = 'Dejar de jugar';
+  }
   const t00 = Date.now(); let ayVista = false; setTimeout(() => { ayVista = true; ui(); }, 45500);
   $('#usa').onclick = usa; $('#pasa').onclick = pasa; { const b = $('#tira'); let t = 0; b.addEventListener('pointerdown', e => { t = performance.now(); e.preventDefault(); }); b.addEventListener('pointerup', () => tira(.35 + (performance.now() - t) / 900)); } $('#sprint').addEventListener('pointerdown', e => { ctl.sp = true; e.preventDefault(); }); for (const t of ['pointerup', 'pointercancel', 'pointerleave']) $('#sprint').addEventListener(t, () => { ctl.sp = false; });
   $('#quien').onclick = () => { Y.elige(Y.i + 1); $('#quien').textContent = 'Personaje: ' + Y.nombre; $('#camiseta').hidden = !Y.a.A.tinte; }; $('#quien').textContent = 'Personaje: ' + Y.nombre; $('#camiseta').onclick = () => { Y.blanca = !Y.blanca; Y.ropa(); $('#camiseta').textContent = Y.blanca ? 'Camiseta blanca' : 'Camiseta oscura'; };
@@ -204,15 +426,42 @@ async function start(saved) {
   cv.addEventListener('pointermove', e => { const p = ptr.get(e.pointerId); if (!p) return; const dx = e.clientX - p[0], dy = e.clientY - p[1]; ptr.set(e.pointerId, [e.clientX, e.clientY]); moved += abs(dx) + abs(dy); idle = performance.now(); if (fly) return;
     if (ptr.size === 2 && c.mode !== 'pie') { const [a, b] = [...ptr.values()], d = hypot(a[0] - b[0], a[1] - b[1]); if (pinch) zoom(pinch / d); pinch = d; return; }
     if (c.mode === 'pie') { const k = touch ? .0062 : .0042; Y.yaw -= dx * k; Y.pit = clamp(Y.pit - dy * k * .7, -.75, .85); if (Y.sit) limitarGiro(1.7); return; } if (c.mode === 'juego') return;
+    if (c.mode === 'libre' && vuelo.mando.seguir) seguimiento(false);
     const k = c.mode === 'orbit' ? .0052 : .0021 * c.fov / 42; c.yaw += (c.mode === 'orbit' ? -1 : 1) * dx * k; c.pit = c.mode === 'orbit' ? clamp(c.pit + dy * k * .8, .03, 1.45) : clamp(c.pit + dy * k, -1.3, 1.4); });
   const upp = e => { if (!ptr.delete(e.pointerId)) return; if (e.type === 'pointerup' && moved < 7 && !fly) tap(e); }; cv.addEventListener('pointerup', upp); cv.addEventListener('pointercancel', upp);
-  const zoom = f => { if (c.mode === 'orbit') c.d = clamp(c.d * f, 60, 760); else if (c.mode === 'pie') { Y.dist = clamp(Y.dist * f, 1.6, 8); } else if (c.mode === 'look') c.fov = clamp(c.fov * f, 16, 82); };
+  const zoom = f => { if (c.mode === 'orbit') c.d = clamp(c.d * f, 60, 760); else if (c.mode === 'pie') { Y.dist = clamp(Y.dist * f, 1.6, 8); } else if (c.mode === 'look' || c.mode === 'libre') c.fov = clamp(c.fov * f, 16, 82); };
   cv.addEventListener('wheel', e => { e.preventDefault(); wake(); if (!fly) zoom(Math.exp(clamp(e.deltaY, -120, 120) * .0013)); }, { passive: false });
   const ray = new THREE.Raycaster();
-  function tap(e) { if (c.mode === 'juego') return; const r = cv.getBoundingClientRect(); ray.setFromCamera(new THREE.Vector2((e.clientX - r.left) / r.width * 2 - 1, 1 - (e.clientY - r.top) / r.height * 2), cam); if (!isIn(cam.position) || (c.mode === 'pie' && Y.reg !== 'campo' && !Y.sit)) return; const hit = ray.intersectObjects(E.stands, false)[0]; if (!hit || hit.object !== E.stands[0]) return;
+  function tap(e) { if (c.mode === 'juego' || c.mode === 'libre') return; const r = cv.getBoundingClientRect(); ray.setFromCamera(new THREE.Vector2((e.clientX - r.left) / r.width * 2 - 1, 1 - (e.clientY - r.top) / r.height * 2), cam); if (!isIn(cam.position) || (c.mode === 'pie' && Y.reg !== 'campo' && !Y.sit)) return; const hit = ray.intersectObjects(E.stands, false)[0]; if (!hit || hit.object !== E.stands[0]) return;
     const p = hit.point; let b = null; TIERS.forEach((t, i) => { const dx = max(abs(p.x) - 53.5, 0), dz = max(abs(p.z) - 35.5, 0), d = (dx && dz ? hypot(dx, dz) : max(abs(p.x) - 53.5, abs(p.z) - 35.5)) - 7, k = Math.floor((d - t.d) / t.t + 1e-3); if (k >= 0 && k < t.n) { const q = abs(p.y - (t.y + k * t.r)); if (q < 1.1 && (!b || q < b[0])) b = [q, i, k]; } }); if (b) { mark(null); go({ ...seatView(b[1], b[2], p.x, p.z), fov: port() ? 78 : 66 }, 1900); } }
-  addEventListener('keydown', e => { if ($('#recorrido').open || e.target.matches?.('input,select') || e.metaKey || e.ctrlKey || e.altKey) return; const m = c.mode === 'pie' || c.mode === 'juego'; if (!m) return; const k = e.code; if (/^(Key[WASD]|Arrow|Shift)/.test(k)) { keys.add(k); wake(); if (!/Shift/.test(k)) e.preventDefault(); return; } if (e.repeat) return; if (k === 'KeyE') usa(); else if (k === 'KeyV') cambiarCamara(); else if (/^Digit[1-7]$/.test(k)) gesto(GESTOS[+k[5] - 1][0]); else if (jugando && k === 'KeyJ') pasa(); else if (jugando && k === 'Space') { tEsp = performance.now(); e.preventDefault(); } });
-  addEventListener('keyup', e => { keys.delete(e.code); if (e.code === 'Space' && jugando && tEsp) { tira(.35 + (performance.now() - tEsp) / 900); tEsp = 0; } }); addEventListener('blur', () => keys.clear());
+  addEventListener('keydown', e => {
+    if ($('dialog[open]') || e.target.matches?.('input,select') || e.metaKey || e.ctrlKey || e.altKey) return;
+    const k = e.code, libre = c.mode === 'libre';
+    if (!e.repeat) {
+      if (k === 'KeyF') return libre ? volver() : modoCamara('libre');
+      if (k === 'KeyV') return cambiarCamara();
+      if (k === 'KeyP') return foto();
+    }
+    if (!libre && c.mode !== 'pie' && c.mode !== 'juego') return;
+    if (/^(Key[WASD]|Arrow|Shift)/.test(k) || (libre && /^(KeyQ|KeyE)$/.test(k))) {
+      keys.add(k);
+      wake();
+      if (!k.startsWith('Shift')) e.preventDefault();
+      return;
+    }
+    if (e.repeat || libre) return;
+    if (k === 'KeyE') usa();
+    else if (k === 'KeyO') iniciarOla();
+    else if (/^Digit[0-9]$/.test(k)) gesto(GESTOS[(+k[5] + 9) % 10][0]);
+    else if (jugando && k === 'KeyJ') pasa();
+    else if (jugando && k === 'Space') { tEsp = performance.now(); e.preventDefault(); }
+  });
+  addEventListener('keyup', e => { keys.delete(e.code); if (e.code === 'Space' && jugando && tEsp) { tira(.35 + (performance.now() - tEsp) / 900); tEsp = 0; } }); addEventListener('blur', () => {
+    keys.clear(); vuelo.parar();
+    ctl.jx = ctl.jy = 0;
+    ctl.jr = ctl.sp = false;
+    $('#palanca i').style.transform = '';
+  });
   { const pl = $('#palanca'), bo = $('#palanca i'); let id = null; const mv = e => { const r = pl.getBoundingClientRect(), R_ = r.width / 2; let x = (e.clientX - r.left - R_) / R_, y = (e.clientY - r.top - R_) / R_; const l = hypot(x, y); if (l > 1) { x /= l; y /= l; } ctl.jx = x; ctl.jy = -y; ctl.jr = l > .92; bo.style.transform = `translate(${x * 34}px,${y * 34}px)`; }; pl.addEventListener('pointerdown', e => { id = e.pointerId; pl.setPointerCapture(id); wake(); mv(e); e.preventDefault(); }); pl.addEventListener('pointermove', e => { if (e.pointerId === id) mv(e); }); for (const t of ['pointerup', 'pointercancel']) pl.addEventListener(t, () => { id = null; ctl.jx = ctl.jy = 0; ctl.jr = false; bo.style.transform = ''; }); pl.addEventListener('contextmenu', e => e.preventDefault()); }
   const lee = () => { const k = (...a) => a.some(x => keys.has(x)) ? 1 : 0; ctl.f = k('KeyW', 'ArrowUp') - k('KeyS', 'ArrowDown') + (ctl.jy || 0); ctl.s = k('KeyD', 'ArrowRight') - k('KeyA', 'ArrowLeft') + (ctl.jx || 0); ctl.run = !!(k('ShiftLeft', 'ShiftRight') || ctl.jr || ctl.sp); };
 
@@ -225,7 +474,7 @@ async function start(saved) {
   $('#hora').value = st.h; const horaTxt = () => { const m = Math.round(minutosMadrid(st.h) / 5) * 5; reloj(`${Math.floor(m / 60)}:${String(m % 60).padStart(2, '0')}`, solMadrid(st.h).y < 0); }; horaTxt();
   $('#hora').oninput = e => { stop(); for (let i = tw.length; i--;) if (tw[i].k === 'h') tw.splice(i, 1); st.h = +e.target.value; horaTxt(); dirty(); };
   $('#techo').onclick = () => { stop(); if (c.mode === 'pie' && Y.reg === 'calle') { mark('aerea'); go(VIEWS.aerea()); } roofBy(!st.roofTo); };
-  $('#campo').onclick = () => { stop(); if (!isIn(cam.position) || Y.reg === 'campo' || c.mode === 'juego') { mark(null); go({ ...seatView(2, 5, -38, -70), fov: port() ? 80 : 68 }); } pitchBy(!st.pitchTo); };
+  $('#campo').onclick = () => { stop(); if (c.mode === 'libre') seguimiento(false); else if (!isIn(cam.position) || Y.reg === 'campo' || c.mode === 'juego') { mark(null); go({ ...seatView(2, 5, -38, -70), fov: port() ? 80 : 68 }); } pitchBy(!st.pitchTo); };
   let seq = null; const steps = [[0, () => { mark('calle'); tween('h', .5, 900); roofBy(true, 900); pitchBy(false, 900); go(VIEWS.calle(), 1200); }], [1600, () => { tween('h', .74, 11000); }], [12000, () => { mark('aerea'); go({ mode: 'orbit', tg: V(0, 34, 0), d: port() ? 400 : 245, yaw: .75, pit: .5, fov: 42 }, 5200); roofBy(false, 8000); tween('h', .88, 7000); }], [21500, () => { mark(null); go({ ...seatView(2, 5, -38, -70), fov: port() ? 80 : 68 }, 1, true); pitchBy(true, 12500); }], [35500, () => { pitchBy(false, 12000); stop(); }]];
   function stop() { if (!seq) return; seq = null; $('#play').textContent = 'Ver caer la noche'; $('#play').setAttribute('aria-pressed', false); }
   $('#play').onclick = () => { if (seq) return stop(); wake(); seq = { t: 0, i: 0 }; $('#play').textContent = 'Parar'; $('#play').setAttribute('aria-pressed', true); };
@@ -241,6 +490,7 @@ async function start(saved) {
     actual() {
       wake();
       keys.clear();
+      vuelo.parar();
       abre(false);
       if (c.seat) return { nivel: c.nivel, fila: c.fila, x: c.pos.x, z: c.pos.z };
       if (c.mode === 'pie' && Y.reg === 'grada') {
@@ -258,6 +508,7 @@ async function start(saved) {
     acceso() {
       Y.sit = Y.act = E.reserva = null;
       Y.reg = 'tunel';
+      Y.a.play('parado', { fade: .01 });
       Y.p.set(30,0,85.99);
       Y.pit = .11;
       Y.yaw = Y.ry = Y.v = 0;
@@ -315,9 +566,32 @@ async function start(saved) {
     const dt = fixed ?? min(.05, (now - last) / 1000), real = now - last, mv = calm ? 0 : dt; last = now; uTP.value += mv; SK.u.t.value += mv; E.time.value += mv; GU.uTime.value += mv;
     if (seq) { seq.t += dt * 1000; while (seq && seq.i < steps.length && seq.t >= steps[seq.i][0]) steps[seq.i++][1](); }
     for (let i = tw.length; i--;) { const w = tw[i]; w.t += dt * 1000; const k = clamp(w.t / w.ms), e = w.k === 'pitch' ? k : k * k * (3 - 2 * k); st[w.k] = lerp(w.a, w.b, e); if (w.k === 'h') { $('#hora').value = st.h; horaTxt(); dirty(); } if (w.k === 'roof') { setRoof(); if (now - shadowT > 120 || k === 1) { shadowT = now; estatica = 1; dirty(); } } if (w.k === 'pitch') E.setPitch(st.pitch); if (k === 1) tw.splice(i, 1); }
-    lee(); if (c.mode === 'pie' && !fly) Y.tick(dt, ctl, cel); else if (c.mode === 'pie') Y.tick(dt, { f: 0, s: 0 }, cel);
+    lee();
+    if (c.mode === 'libre' && !fly && !$('dialog[open]')) {
+      vuelo.mover(c, dt, ctl, keys, M.b.p, calm);
+      const valor = Math.round(c.pos.y) + ' m';
+      if ($('#altura output').textContent !== valor) $('#altura output').textContent = valor;
+    }
+    if (c.mode === 'pie') {
+      const sentada = !!Y.sit;
+      Y.tick(dt, fly ? { f: 0, s: 0 } : ctl, cel);
+      if (sentada && !Y.sit && preferencia === null) vistaPersona(false);
+    }
+    if (E.ola.x >= 0) {
+      E.ola.x += dt;
+      if (E.ola.x > 14.2) E.ola.x = -1;
+      for (const publico of E.crowd) publico.material.uniforms.uOla.value.copy(E.ola);
+    }
     if (c.mode === 'orbit' && !fly && !calm && !ptr.size && now - idle > 7500) c.yaw += dt * .012;
     const [p, q] = pose(c, dt); if (fly) { fly.t += dt * 1000; const k = clamp(fly.t / fly.ms), e = k < .5 ? 4 * k ** 3 : 1 - (-2 * k + 2) ** 3 / 2, a = fly.p0.clone().lerp(fly.mid, e), b = fly.mid.clone().lerp(p, e); cam.position.copy(a.lerp(b, e)); cam.quaternion.copy(fly.q0).slerp(q, smooth(.05, .98, e)); cam.fov = lerp(fly.f0, c.fov, e); if (k === 1) { fly = null; cercaT = 9; ui(); } } else { cam.position.copy(p); cam.quaternion.copy(q); cam.fov += (c.fov - cam.fov) * min(1, dt * 12); } cam.updateProjectionMatrix(); cam.updateMatrixWorld();
+    if (fotoDesdeMovil && c.mode === 'pie') {
+      Y.group.visible = false;
+      cam.position.copy(Y.p);
+      cam.position.y += Y.sit ? 1.23 : 1.62;
+      cam.rotation.set(Y.pit, Y.yaw, 0, 'YXZ');
+      cam.updateMatrixWorld();
+      cercaT = 9;
+    }
     if (c.mode === 'orbit') aguja.style.transform = 'rotate(' + (c.yaw - PI / 2) + 'rad)';
     const inn = (c.mode === 'pie' && Y.reg !== 'calle' && !fly) || isIn(cam.position); if (inn !== dentro) { dentro = inn; cercaT = 9; } const envIn = c.mode === 'pie' ? Y.reg !== 'calle' && Y.p.z < 80 : inn; for (const m of Y.mats) m.envMap = envIn ? rtI.texture : null; for (const m of Q.mats) m.envMap = inn ? rtI.texture : null;
     expN += ((inn ? expo[1] : expo[0]) - expN) * (fixed ? 1 : min(1, dt * 2.5)); R.toneMappingExposure = expN; bloom.strength = lerp(.08, inn ? .13 : .2, smooth(.45, .8, st.h));
@@ -332,18 +606,59 @@ async function start(saved) {
     const cb = M.b.p, peli = !M.b.own ? 0 : abs(cb.x) > 34 ? .32 : .1, want = M.fiesta > 0 ? 1 : peli; cel += (want - cel) * min(1, dt * (want > cel ? 3 : .7)); for (const s of E.crowd) s.material.uniforms.uCel.value = calm ? 0 : cel;
     if (now - marT > 1000 || fixed) { marT = now; pinta(); } if (!calm) { E.led.map.offset.x += dt * .012; E.ads.map.offset.x += dt * .03; }
     SO.tick(dt, c.mode === 'pie' ? (Y.reg === 'calle' ? 0 : smooth(86, 58, Y.p.z)) : inn ? 1 : cam.position.y > 60 ? .25 : 0, cel);
-    if (!inn) { C.eye.copy(cam.position); C.tick(mv, c.mode === 'pie' && Y.reg === 'calle' ? Y.p : null); } else if ((cercaT += dt) > .36 || (c.mode === 'pie' && Y.reg === 'tunel')) { cercaT = 0; E.cerca(cam.position, cel, c.mode === 'pie' && Y.reg === 'tunel', cam); }
+    if (!inn) {
+      C.eye.copy(cam.position);
+      C.tick(mv, c.mode === 'pie' && Y.reg === 'calle' ? Y.p : null);
+    } else {
+      const rampa = c.mode === 'libre' && abs(cam.position.x-30) < 2.1 &&
+        cam.position.z > 57.7 && cam.position.z < 86 &&
+        abs(cam.position.y - E.tunnelY(cam.position.z) - 1.38) < 1.38;
+      const enTunel = rampa || (c.mode === 'pie' && Y.reg === 'tunel');
+      if ((cercaT += dt) > (E.ola.x >= 0 ? .18 : .36) || enTunel) {
+        cercaT = 0;
+        E.cerca(cam.position, cel, enTunel, cam);
+      }
+    }
     if (c.mode === 'pie' && Y.sp > .4) { pasoT += Y.sp * dt; if (pasoT > .74) { pasoT = 0; SO.paso(Y.reg === 'campo'); } }
     // Que se puede hacer aqui
     if ((uTm += dt) > .2) { uTm = 0; const h = c.mode === 'pie' && !fly ? Y.cerca(C.quien) : null; if ((h?.[1]) !== (hay?.[1])) { hay = h; if (h) { $('#usa').textContent = h[1]; $('#usa').dataset.k = h[0]; } ui(); } else hay = h; }
-    if (bub) { pv.set(bub.o.x, bub.h, bub.o.z).project(cam); const g = $('#globo'); g.style.transform = `translate(-50%,-100%) translate(${(pv.x + 1) / 2 * innerWidth}px,${(1 - pv.y) / 2 * innerHeight}px)`; g.style.visibility = pv.z < 1 ? 'visible' : 'hidden'; }
+    if (bub) {
+      pv.set(bub.o.x, bub.h, bub.o.z).project(cam);
+      const g = $('#globo'), margen = g.offsetWidth * .5 + 6;
+      const x = clamp((pv.x + 1) / 2 * innerWidth, margen, innerWidth - margen);
+      const y = max(g.offsetHeight + 8, (1 - pv.y) / 2 * innerHeight);
+      g.style.transform = `translate(-50%,-100%) translate(${x}px,${y}px)`;
+      g.style.visibility = abs(pv.z) < 1 && abs(pv.x) < 1.15 && pv.y > -1 ? 'visible' : 'hidden';
+    }
     if (dirtyLight) light(); if (ao) ao.enabled = aoOn && !(c.mode === 'pie' && Y.reg === 'tunel') && cam.position.y < 60;
-    sombras(c.mode === 'pie' ? Y.p : c.mode === 'juego' ? jl : pv.set(cam.position.x, 0, cam.position.z)); mirror(); comp.render(dt);
+    sombras(c.mode === 'pie' ? Y.p : c.mode === 'juego' ? jl : pv.set(cam.position.x, 0, cam.position.z)); mirror(); comp.render(dt); fotos.dibujar();
+    if (fotoDesdeMovil) {
+      Y.group.visible = c.mode === 'pie' && !Y.fp;
+      fotoDesdeMovil = false;
+      cercaT = 9;
+    }
     if (fixed === undefined && document.visibilityState === 'visible' && fr++ > 40) { slow = real > 42 ? slow + 1 : max(0, slow - .5); if (slow > 24) { slow = 0; fr = 0; if (aoOn) aoOn = false; else if (refOn) refOn = false; else if (dpr > .8) { dpr = max(.75, dpr * .8); size(); } else if (Q.cap.l > 8) { Q.cap = { h: 2, m: 6, l: 8 }; Q.dist = Q.dist.map(d => d * .7); } } }
   }
   if (!VIEWS[st.view]) st.view = 'aerea'; light(); go(VIEWS[st.view](), 1, true); mark(st.view); frame(performance.now(), 1 / 60); await say('Listo', 100);
   $('#carga').classList.add('fuera'); setTimeout(() => $('#carga').remove(), 900); idle = performance.now(); ui();
-  if (!self.__manual) R.setAnimationLoop(t => frame(t)); self.__app = { frame, go, VIEWS, st, light, dirty, mark, setRoof, E, C, cam, seatView, R, c, steps, tap, look, V, Y, M, Q, P, keys, usa, ui, juega, jl, sim(n, dt = .033) { for (let i = 0; i < n; i++) { lee(); Y.tick(dt, c.mode === 'pie' ? ctl : { f: 0, s: 0 }, cel); M.tick(dt, { x: ctl.s, z: -ctl.f, run: ctl.run }); uTP.value += dt; C.tick(dt, Y.reg === 'calle' ? Y.p : null); } hay = Y.cerca(C.quien); if (hay) $('#usa').textContent = hay[1]; ui(); } };
+  if (!self.__manual) R.setAnimationLoop(t => frame(t));
+  self.__app = {
+    frame, go, VIEWS, st, light, dirty, mark, setRoof, E, C, cam, seatView, R, c, steps, tap, look, V, Y, M, Q, P, keys, usa, ui, juega, jl,
+    sim(n, dt = .033) {
+      for (let i = 0; i < n; i++) {
+        lee();
+        if (c.mode === 'libre') vuelo.mover(c, dt, ctl, keys, M.b.p, calm);
+        if (c.mode === 'pie') Y.tick(dt, ctl, cel);
+        M.tick(dt, { x: ctl.s, z: -ctl.f, run: ctl.run });
+        uTP.value += dt;
+        if (c.mode === 'pie' && Y.reg === 'calle') C.tick(dt, Y.p);
+      }
+      cercaT = 9;
+      hay = c.mode === 'pie' ? Y.cerca(C.quien) : null;
+      if (hay) $('#usa').textContent = hay[1];
+      ui();
+    }
+  };
   self.claude?.hot?.snapshot?.(() => ({ st: { h: st.h, roof: +st.roofTo, pitch: +st.pitchTo, view: st.view === 'aerea' ? 'aerea' : 'calle' } }));
 }
 const h = self.claude?.hot; h?.ready ? h.ready(start) : start(h?.data ?? {});

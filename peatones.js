@@ -98,7 +98,7 @@ export function crowd({ low, shops, stalls, lamps, trees, benches, bins }, Q) {
       !gates.some(g => (x - g.x) ** 2 + (z - g.z) ** 2 < 53) &&
       !shops.bares.some(o => (x - o.x) ** 2 + (z - o.z) ** 2 < 44);
   };
-  const make = (x, z, ry, clip, pose, look = Q.look(.36)) => ({
+  const make = (x, z, ry, clip, pose, look = Q.look(.36, x, z, 0)) => ({
     x, y: 0, z, ry, clip, pose, look, x0: x, z0: z, ry0: ry, ph: rand() * 400,
     rate: .88 + rand() * .22, s: .94 + rand() * .11, radius: .34
   });
@@ -115,17 +115,18 @@ export function crowd({ low, shops, stalls, lamps, trees, benches, bins }, Q) {
     const n = Math.round((low ? 260 : 1100) * lane.leg / length);
     for (let i = 0; i < n; i++) {
       const speed = .91 + .72 * rand(), walk = speed < 1.04 ? 'pasea' : pick(['anda', 'anda2']);
-      const p = make(0, 0, 0, walk, 8);
+      const p = make(0, 0, 0, walk, 8, null);
       p.path = lane;
       p.r = .48 + rand() * (lane.width - .48);
       p.period = 2 * lane.leg + TAU * p.r;
       p.q = (i + .16 + .68 * rand()) / n * p.period;
       p.speed = speed;
-      const anim = Q.looks[p.look][0].b.rows[walk];
-      p.rate = speed / (p.s * anim[3]);
       follow(p);
       p.ry = atan2(-p.nx, -p.nz);
       if (!open(p.x, p.z) || !grid.clearAt(p.x, p.z, .41)) continue;
+      p.look = Q.look(.36, p.x, p.z, 0);
+      const anim = Q.looks[p.look][0].b.rows[walk];
+      p.rate = speed / (p.s * anim[3]);
       all.push(p);
       grid.add(p);
     }
@@ -146,14 +147,12 @@ export function crowd({ low, shops, stalls, lamps, trees, benches, bins }, Q) {
       if (!open(X, Z) || !grid.clearAt(X, Z, .59)) break;
       const yaw = n > 1 ? atan2(X - x, Z - z) : a0;
       const clip = n === 1 ? pick(['movil', 'parado', 'parado2', 'mira']) : j ? 'escucha' : 'habla';
-      const p = make(X, Z, yaw, clip, clip === 'habla' ? 5 : 4);
-      // Evita duplicar la misma cara en dos personas del mismo grupo.
-      for (let k = 0; k < 8 && group.members.some(o => Q.looks[o.look][0] === Q.looks[p.look][0]); k++) p.look = Q.look(.3);
-      group.members.push(p);
+      group.members.push(make(X, Z, yaw, clip, clip === 'habla' ? 5 : 4, null));
     }
     if (group.members.length !== n) continue;
     if (n > 1) groups.push(group);
     for (const p of group.members) {
+      p.look = Q.look(.36, p.x, p.z, 0);
       p.fan = true;
       all.push(p);
       grid.add(p);
@@ -169,6 +168,71 @@ export function crowd({ low, shops, stalls, lamps, trees, benches, bins }, Q) {
   }
   const moving = all.filter(p => p.path), waiting = all.filter(p => p.fan);
   const visitor = { x: 0, z: 0, radius: .49 };
+  let waving = null;
+  function finishWave(p) {
+    if (!p.wave) return;
+    p.clip = p.wave.clip;
+    p.rate = p.wave.rate;
+    p.ph = p.ph0;
+    p.wave = p.ph0 = waving = null;
+  }
+  // El reloj de animación se comparte en la GPU. Cambiamos la fase de una
+  // sola instancia para comenzar el gesto desde el reposo, sin repetirlo.
+  function waveFrame(p, frame) {
+    const [, count, fps] = Q.looks[p.look][0].b.rows.saluda;
+    p.ph = ((frame - uTP.value * fps * p.rate) % count + count) % count;
+  }
+  const projection = new THREE.Vector3();
+  function greet(me, yaw, eye, cam) {
+    const nx = -sin(yaw), nz = -cos(yaw);
+    // La cámara al hombro está por detrás y a un lado del visitante. Si el
+    // propio cuerpo u otro viandante tapan la respuesta, preferir otro vecino.
+    const camera = hypot(eye.x - me.x, eye.z - me.z) < 6 ? eye : me;
+    const blocked = p => {
+      const x = p.x - camera.x, z = p.z - camera.z, len = x * x + z * z;
+      const across = o => {
+        const dx = o.x - camera.x, dz = o.z - camera.z;
+        const t = (dx * x + dz * z) / len;
+        return t > .03 && t < .99 && (dx - t * x) ** 2 + (dz - t * z) ** 2 < .33 ** 2;
+      };
+      return across(me) || all.some(across);
+    };
+    let best = Infinity, chosen = null;
+    for (const p of all) {
+      if ((!p.fan && !p.path) || p.talk) continue;
+      const x = p.x - me.x, z = p.z - me.z, d2 = x * x + z * z;
+      if (d2 > 144 || d2 < .42) continue;
+      const d = Math.sqrt(d2), front = (nx * x + nz * z) / d;
+      let score = d + 13 * (1 - front);
+      if (front < .68 || score >= best) continue;
+      if (cam) {
+        projection.set(p.x, 2.02, p.z).project(cam);
+        if (projection.z > 1 || abs(projection.x) > .89 || abs(projection.y) > .94) continue;
+      }
+      // Evitar que alguien conteste al otro lado de un puesto de venta.
+      if (stalls.some(([sx, sz]) => {
+        const u = clamp(((sx - me.x) * x + (sz - me.z) * z) / d2);
+        return (sx - me.x - u * x) ** 2 + (sz - me.z - u * z) ** 2 < 4;
+      })) continue;
+      if (blocked(p)) score += 6;
+      if (score >= best) continue;
+      chosen = p;
+      best = score;
+    }
+    if (!chosen || waving === chosen) return chosen;
+    if (waving) finishWave(waving);
+    const p = waving = chosen;
+    const A = Q.looks[p.look][0], [, , fps] = A.b.rows.saluda;
+    // Los dos gestos capturados levantan y bajan las manos en momentos
+    // distintos. Reproducir la primera secuencia completa de cada uno.
+    const [start, stop, speed] = A.g === 'f' ? [10, 52, .94] : [1, 81, 1.24];
+    p.wave = { end: uTP.value + (stop - start) / (fps * speed), clip: p.clip, rate: p.rate, until: performance.now() + 3700 };
+    p.ph0 = p.ph;
+    p.clip = 'saluda';
+    p.rate = speed;
+    waveFrame(p, start);
+    return p;
+  }
   function step(dt, me) {
     grid.clear();
     for (const f of fixtures) grid.add(f);
@@ -178,6 +242,20 @@ export function crowd({ low, shops, stalls, lamps, trees, benches, bins }, Q) {
       grid.add(visitor);
     }
     const ease = 1 - Math.exp(-4.3 * dt);
+    if (waving) {
+      const p = waving;
+      if (!me || uTP.value >= p.wave.end || (!dt && performance.now() > p.wave.until)
+          || (me.x - p.x) ** 2 + (me.z - p.z) ** 2 > 196) finishWave(p);
+      else {
+        // En movimiento reducido el reloj de las poses está parado.
+        if (!dt) waveFrame(p, 24);
+        turn(p, atan2(p.x - me.x, p.z - me.z), dt ? ease : 1);
+        if (p.path) {
+          grid.avoid(p);
+          grid.add(p);
+        }
+      }
+    }
     for (const group of groups) {
       const peers = group.members;
       if ((group.left -= dt) <= 0) {
@@ -186,14 +264,16 @@ export function crowd({ low, shops, stalls, lamps, trees, benches, bins }, Q) {
         for (let j = 0; j < peers.length; j++) {
           const p = peers[j], talking = j === group.speaker;
           const clip = talking ? pick(['habla', 'habla2']) : pick(['escucha', 'escucha', 'parado2', 'rie']);
-          if (p.talk) p.clip0 = clip;
+          if (p.wave) p.wave.clip = clip;
+          else if (p.talk) p.clip0 = clip;
           else p.clip = clip;
           p.pose = talking ? 5 : 4;
         }
       }
       const speaker = peers[group.speaker];
+      const greeting = waving && peers.includes(waving);
       for (const p of peers) {
-        const to = p === speaker ? peers[(group.speaker + 1) % peers.length] : speaker;
+        const to = greeting ? me : p === speaker ? peers[(group.speaker + 1) % peers.length] : speaker;
         const a = atan2(p.x - to.x, p.z - to.z) - p.ry0;
         p.heading = p.ry0 + .62 * atan2(sin(a), cos(a));
       }
@@ -206,7 +286,7 @@ export function crowd({ low, shops, stalls, lamps, trees, benches, bins }, Q) {
         p.clip = p.clip0;
       }
       const heading = p.talk ? atan2(p.x - me.x, p.z - me.z) : p.heading ?? p.ry0;
-      turn(p, heading, ease);
+      if (!p.wave) turn(p, heading, ease);
       if (me && (p.x - me.x) ** 2 + (p.z - me.z) ** 2 < 2) {
         p.nx = p.nz = 0;
         grid.avoid(p);
@@ -214,6 +294,7 @@ export function crowd({ low, shops, stalls, lamps, trees, benches, bins }, Q) {
       grid.add(p);
     }
     for (const p of moving) {
+      if (p.wave) continue;
       const x = p.x, z = p.z;
       p.q = (p.q + dt * p.speed) % p.period;
       follow(p);
@@ -235,7 +316,7 @@ export function crowd({ low, shops, stalls, lamps, trees, benches, bins }, Q) {
       grid.add(p);
     }
   }
-  return { all, step };
+  return { all, step, greet, finishWave };
 }
 
 // Se elige un punto de apoyo en el talón y otro en la punta de cada zapato

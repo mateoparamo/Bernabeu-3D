@@ -29,7 +29,7 @@ function relieve() {
 
 export function piel(add, out, low, color) {
   const acero = new THREE.MeshStandardMaterial({
-    color: '#e3e7ed', metalness: .96, roughness: .49, envMapIntensity: 1.32,
+    color: '#e3e7ed', metalness: .96, roughness: .47, envMapIntensity: 1.28,
     map: color, normalMap: relieve(), roughnessMap: roughTex(), vertexColors: true, side: THREE.DoubleSide
   });
   acero.onBeforeCompile = shader => {
@@ -39,6 +39,26 @@ export function piel(add, out, low, color) {
       .replace('#include <begin_vertex>', '#include <begin_vertex>\nvChapa=position;');
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>', '#include <common>\nvarying vec3 vChapa; uniform float uFachada;')
+      .replace('#include <map_fragment>', `
+        #include <map_fragment>
+        // Realce del pliegue y de la junta. El filtro por derivadas evita
+        // que las líneas de cepillado parpadeen en vistas lejanas.
+        vec2 panelUV = vMapUv * 16.;
+        vec2 fc = fract(panelUV);
+        vec2 huella = max(fwidth(panelUV),vec2(.0001));
+        float escala = 1. - smoothstep(.05,.46,huella.y);
+        float estria = sin(panelUV.y*430.) * (1.-smoothstep(.001,.012,huella.y));
+        float canto = smoothstep(.83,.98,fc.y) - (1.-smoothstep(.02,.14,fc.y));
+        float junta = 1.-smoothstep(.001,.008 + huella.x,min(fc.x,1.-fc.x));
+        diffuseColor.rgb *= 1. + estria*.035 + escala*(canto*.10 - junta*.19);
+      `)
+      .replace('#include <opaque_fragment>', `
+        // Compresión de los destellos especulares del acero a contraluz.
+        float valor = max(max(outgoingLight.r,outgoingLight.g),outgoingLight.b);
+        float exceso = max(valor-1.08,0.);
+        outgoingLight *= (1.08 + exceso/(1.+exceso)) / max(1.08,valor);
+        #include <opaque_fragment>
+      `)
       .replace('#include <emissivemap_fragment>', `
         // Luz rasante desde el zócalo y reflejo de la cinta de accesos.
         float azimut = atan(vChapa.z, vChapa.x), altura = max(0., vChapa.y - 9.);
@@ -49,7 +69,7 @@ export function piel(add, out, low, color) {
         totalEmissiveRadiance += diffuseColor.rgb * uFachada * led *
           (.34 + .66 * base) * (1. - smoothstep(42., 56., vChapa.y));`);
   };
-  const nu = low ? 160 : 256;
+  const nu = low ? 208 : 336;
   const T = u => ang(-PI / 2 + u * TAU);
   // Distancia real recorrida en planta para no estirar las chapas en las esquinas.
   const distancia = [0];
@@ -89,7 +109,9 @@ export function piel(add, out, low, color) {
         const [t, ancho, caida] = puntos[Math.round(u * nu)];
         return superficie(t, (j + v * ancho) / filas, v * caida + profundidad * fondo);
       };
-      lamas.push({ nu, nv: 1, f: (u, v) => punto(u, v, 0), uv });
+      // Una leve convexidad da continuidad al reflejo entre ambas aristas.
+      lamas.push({ nu, nv: low ? 1 : 3,
+        f: (u, v) => punto(u, v, -.039 * 4 * v * (1 - v)), uv });
       // Cantos plegados. La parte remetida recibe menos luz del cielo.
       for (const arriba of [0, 1]) {
         const interior = v => arriba ? v : 1 - v;

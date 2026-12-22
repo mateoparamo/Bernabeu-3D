@@ -19,6 +19,9 @@
   </header>
 
   <div id="barraSuperior">
+    <button id="objetivo" aria-expanded="false" aria-controls="camaras" title="Elegir cámara" aria-label="Elegir cámara">
+      <i data-icon="camara"></i><span>Cámara</span><i data-icon="bajar"></i>
+    </button>
     <button id="tiempo" aria-expanded="false" aria-controls="luz" title="Cambiar hora" aria-label="Cambiar hora">
       <i data-icon="sol"></i><span id="reloj">19:00</span><i data-icon="bajar"></i>
     </button>
@@ -26,6 +29,17 @@
     <button id="pantalla" aria-pressed="false" aria-label="Pantalla completa" title="Pantalla completa"><i data-icon="ampliar"></i></button>
     <button id="plegar" aria-expanded="true" aria-label="Ocultar controles" title="Ocultar controles"><i data-icon="ver"></i></button>
   </div>
+  <section id="camaras" class="flotante" hidden aria-label="Cámara">
+    <h2>Punto de vista</h2>
+    <button data-modo="tercera" aria-pressed="false"><i data-icon="andar"></i><span>Con personaje<small>Sigue a tu personaje al andar</small></span></button>
+    <button data-modo="primera" aria-pressed="false"><i data-icon="ver"></i><span>Primera persona<small>Camina sin ver a tu personaje</small></span></button>
+    <button data-modo="libre" aria-pressed="false"><i data-icon="vuelo"></i><span>Cámara libre<small>Vuela sin mover al personaje</small></span></button>
+    <button id="captura"><i data-icon="camara"></i>Hacer foto</button>
+  </section>
+  <dialog id="postal" aria-label="Tu foto del Bernabéu">
+    <canvas aria-label="Captura del estadio"></canvas>
+    <div><button>Volver</button><a>Descargar foto</a></div>
+  </dialog>
   <section id="luz" class="flotante" hidden aria-label="Iluminación">
     <label for="hora">Hora de Madrid</label>
     <small>Simulación del equinoccio de marzo</small>
@@ -52,8 +66,22 @@
   <output id="marca" hidden aria-label="Marcador">0 - 0</output>
   <div id="aviso" role="status"></div><div id="globo" hidden></div><div id="flash"></div>
   <div id="palanca" hidden aria-hidden="true"><i></i></div>
-  <div id="gestos" hidden><button id="camara">Cambiar cámara</button></div>
+  <div id="gestos" hidden>
+    <div id="listaGestos"></div>
+    <button id="ola" hidden aria-keyshortcuts="O">Iniciar la ola</button>
+    <button id="camara"><i data-icon="ver"></i>Cambiar cámara</button>
+  </div>
+  <div id="altura" hidden>
+    <button id="subir" title="Subir (E)" aria-label="Subir cámara"><i data-icon="arriba"></i></button>
+    <output>0 m</output>
+    <button id="bajar" title="Bajar (Q)" aria-label="Bajar cámara"><i data-icon="abajo"></i></button>
+  </div>
   <div id="mando" hidden>
+    <div id="vuelo" hidden>
+      <button id="pista">Sobre el césped</button>
+      <button id="seguir" aria-pressed="false">Seguir balón</button>
+      <button id="volver">Volver a pie</button>
+    </div>
     <button id="acciones" aria-expanded="false" aria-controls="gestos">Acciones</button>
     <div id="jbot" hidden><button id="pasa">Pasar</button><button id="tira">Tirar</button><button id="sprint">Correr</button></div>
     <button id="usa" hidden></button>

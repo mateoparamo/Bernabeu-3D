@@ -7,7 +7,7 @@ const loader = async (url, w, linear) => { const b = await (await fetch(url)).bl
 export async function people({ low, paso }) {
   const J = await (await fetch('gente/datos.json')).json(), B = Uint8Array.from(atob(J.b), c => c.charCodeAt(0)).buffer, clips = {}; J.b = null;
   for (const [n, gs] of Object.entries(J.h.clips)) { clips[n] = {}; for (const [g, c] of Object.entries(gs)) clips[n][g] = { ...c, name: n, Q: new Int16Array(B, c.q, c.n * NB * 4), P: new Int16Array(B, c.p, c.n * 3) }; }
-  const keep = low ? new Set(['h18', 'h06', 'h08', 'h12', 'h02', 'm01', 'm05', 'm08', 'seg', 'vende', 'fut1', 'fut2']) : null, av = [];
+  const keep = low ? new Set(['h18', 'h06', 'h08', 'h12', 'h02', 'h20', 'm01', 'm05', 'm08', 'm09', 'seg', 'vende', 'fut1', 'fut2']) : null, av = [];
   const list = J.h.av.filter(a => !keep || keep.has(a.id)); let done = 0;
   await Promise.all(list.map(async a => {
     const bind = new Float32Array(B, a.B, NB * 7), A = { id: a.id, g: a.g, tinte: !!a.tinte, geo: {}, inv: [], off: [] };
@@ -98,6 +98,13 @@ const uniforme = `
 
 // El atlas Rocketbox separa cuerpo (izquierda), cabeza (derecha arriba)
 // y mechones con transparencia. En el cuerpo, alfa 205 indica tela teñible.
+const pigmentos = `
+  vec3 mezclaPelo(vec3 colorBase, float tono, float canas) {
+    vec3 reflejo=mix(vec3(.48,.39,.33),vec3(1.34,1.12,.96),tono);
+    vec3 gris=vec3(dot(colorBase,vec3(.21,.72,.07))*.76+.067);
+    return mix(colorBase*reflejo,gris,canas*.77);
+  }
+`;
 const superficie = `
   vec4 muestra = texture2D(map, vMapUv);
   float cuerpo = 1. - step(.5, vMapUv.x);
@@ -130,6 +137,36 @@ const superficie = `
   float cerca = 1.-smoothstep(.16,.55,max(huella.x,huella.y));
   float punto = sin(6.2831853*trama.x) * sin(6.2831853*trama.y);
   albedo *= 1. + .092*tela*cerca*punto;
+  // El cuarto canal es el dorsal en jugadores. En la multitud contiene
+  // una semilla negativa estable y nunca cambia al saludar o girar.
+  float individuo = max(0.,-vC.a);
+  float activo = step(.0001,individuo);
+  float tinte = fract(individuo*13.7);
+  float canas = smoothstep(.83,.99,fract(individuo*29.31));
+  float sienes = max(smoothstep(.062,.12,abs(vMapUv.x-.75)),
+                     1.-smoothstep(.056,.097,vMapUv.y));
+  float cabello = max(pelo,cara*sienes*(1.-smoothstep(.13,.185,vMapUv.y)));
+  vec3 mechon = mezclaPelo(albedo,tinte,canas);
+  albedo = mix(albedo,mechon,cabello*activo);
+
+  // Variacion ligera del tejido original y del lavado del pantalon.
+  float pantalon = cuerpo * (1.-smoothstep(.78,.97,vRest.y)) * (1.-calzado);
+  float abrigo = cuerpo * smoothstep(.88,1.05,vRest.y) * (1.-piel);
+  float fibra = fract(individuo*63.1)-.5;
+  albedo *= 1. + activo * (pantalon*vec3(.57,.53,.42)*fibra +
+             abrigo*vec3(.23,.18,.27)*(fract(individuo*3.4)-.5));
+  // Franja tejida en algunas camisetas. fwidth evita parpadeos lejanos.
+  float nivel = vRest.y + .052*abs(vRest.x);
+  float borde = max(.003, fwidth(nivel));
+  float banda = 1.-smoothstep(.025,.025+borde,abs(nivel-1.29));
+  albedo *= 1. - banda*tela*step(.76,individuo)*vec3(.32,.33,.14);
+
+  // Enrojecimiento sobre los pomulos y mas oclusion alrededor del ojo.
+  vec2 mejilla = vec2(abs(vMapUv.x-.75)-.046,vMapUv.y-.211);
+  float rubor = 1.-smoothstep(.009,.051,length(mejilla));
+  albedo *= 1. + cara*piel*rubor*vec3(.073,-.032,-.023);
+  albedo *= 1. + activo*piel*(fract(individuo*19.3)-.5)*vec3(.24,.28,.3);
+  albedo *= 1. - ojo*.31*smoothstep(.005,.025,.584-vMapUv.y);
   // Oclusion en la suela y bajo el menton.
   albedo *= mix(.53,1.,smoothstep(.012,.097,vRest.y));
   float bajoBarbilla = smoothstep(.293,.351,vMapUv.y) * (1.-smoothstep(.355,.434,vMapUv.y));
@@ -159,14 +196,31 @@ export function bodyMaterial(A, tex, { interp = true, o = {} } = {}) {
   const cabeza = new THREE.Vector3().setFromMatrixPosition(new THREE.Matrix4().fromArray(A.inv[HU.cabeza]).invert());
   cabeza.y += .095;
   const skinV = `
+    uniform vec3 uCabeza;
     attribute vec4 aJ, aW; attribute vec4 aA; attribute vec4 aC; uniform sampler2D uB; uniform float uTP; varying vec3 vRest; flat varying vec4 vC;
     vec4 hueso(int i, int r){ return texelFetch(uB, ivec2(i, r), 0); }
     mat4 pose(){ float f = aA.z>0. ? mod(uTP*aA.z+aA.w, aA.y) : 0.; int r0=int(aA.x+floor(f)); ${interp ? 'int r1=int(aA.x+mod(floor(f)+1., max(aA.y,1.))); float k=fract(f);' : ''} vec4 a=vec4(0.), b=vec4(0.), c=vec4(0.);
       for(int i=0;i<4;i++){ float w=aW[i]; if(w<=0.) continue; int j=int(aJ[i]+.5)*3; ${interp ? 'a+=w*mix(hueso(j,r0),hueso(j,r1),k); b+=w*mix(hueso(j+1,r0),hueso(j+1,r1),k); c+=w*mix(hueso(j+2,r0),hueso(j+2,r1),k);' : 'a+=w*hueso(j,r0); b+=w*hueso(j+1,r0); c+=w*hueso(j+2,r0);'} }
-      return transpose(mat4(a,b,c,vec4(0.,0.,0.,1.))); }`;
+      mat4 mundo=transpose(mat4(a,b,c,vec4(0.,0.,0.,1.)));
+      // Microgiros sobre el punto de union del cuello con la cabeza.
+      // Se aplica tambien al pase de profundidad para alinear la sombra.
+      if(aC.a<0. && aJ.x==5.) {
+        float grupo=-aC.a;
+        float peso=smoothstep(.45,1.,aW.x);
+        float giro=(.12*sin(1.13*uTP+grupo*89.)+.09*sin(.61*uTP+grupo*157.))*peso;
+        float cG=cos(giro), sG=sin(giro);
+        mat3 rot=mat3(cG,0.,-sG,0.,1.,0.,sG,0.,cG);
+        vec3 centro=uCabeza-vec3(0.,.095,0.);
+        mat4 ajuste=mat4(rot);
+        ajuste[3].xyz=centro-rot*centro;
+        mundo=mundo*ajuste;
+      }
+      return mundo;
+    }`;
   // Misma transformación esquelética para color y profundidad.
   function inj(s, profundidad) {
     s.uniforms.uB = { value: tex };
+    s.uniforms.uCabeza = { value: cabeza };
     s.uniforms.uTP = uTP;
     const pose = profundidad ? 'mat4 PM=pose();' : '';
     s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\n' + skinV)
@@ -174,10 +228,9 @@ export function bodyMaterial(A, tex, { interp = true, o = {} } = {}) {
   }
   m.onBeforeCompile = s => {
     inj(s, false);
-    s.uniforms.uCabeza = { value: cabeza };
     if (variante) s.uniforms.uNum = { value: digits() };
     if (aficion) s.uniforms.uCinta = { value: ({ h16: .205, m17: .147, m01: .252 })[A.id] ?? .234 };
-    s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nuniform vec3 uCabeza;')
+    s.vertexShader = s.vertexShader
       .replace('#include <beginnormal_vertex>', `
         mat4 PM = pose();
         vRest = position;
@@ -191,7 +244,7 @@ export function bodyMaterial(A, tex, { interp = true, o = {} } = {}) {
         }
         vec3 objectNormal = mat3(PM)*nPersona;`);
     s.fragmentShader = s.fragmentShader
-      .replace('#include <common>', '#include <common>\nvarying vec3 vRest; flat varying vec4 vC;\n' + (variante ? uniforme : ''))
+      .replace('#include <common>', '#include <common>\nvarying vec3 vRest; flat varying vec4 vC;\n' + pigmentos + (variante ? uniforme : ''))
       .replace('#include <map_fragment>', superficie)
       .replace('#include <roughnessmap_fragment>', acabados)
       // Three ya invierte la normal del reverso. Solo los mechones llevan
@@ -206,14 +259,14 @@ export function bodyMaterial(A, tex, { interp = true, o = {} } = {}) {
         reflectedLight.indirectSpecular *= 1. - .27 * piel;
         reflectedLight.indirectSpecular += rebote * (.24*pelo + .08*tela) * rasante * rasante;`);
   };
-  m.customProgramCacheKey = () => 'persona2-' + variante + '-' + interp;
+  m.customProgramCacheKey = () => 'persona3-' + variante + '-' + interp;
   // El recorte alfa de las tarjetas de pelo debe proyectar su silueta real.
   // Los píxeles de tela (205/255) siempre superan el umbral.
   const d = new THREE.MeshDepthMaterial({
     depthPacking: THREE.RGBADepthPacking, map: A.map, alphaTest: m.alphaTest, side: m.side
   });
   d.onBeforeCompile = s => inj(s, true);
-  d.customProgramCacheKey = () => 'personaD2-' + interp;
+  d.customProgramCacheKey = () => 'personaD3-' + interp;
   m.userData.depth = d;
   return m;
 }

@@ -98,9 +98,9 @@ export function speckle(g, w, h, n, a, dark = 0, light = 255, s = 1.5) { for (le
 export const panelTex = () => tex(1024, 512, (g, w, h) => {
   const nx = 16, ny = 16, cw = w / nx, ch = h / ny;
   for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
-    const v = rnd(226, 250); g.fillStyle = `rgb(${v},${v - 1},${v - 3})`; g.fillRect(i * cw, j * ch, cw, ch);
+    const v = rnd(231, 247); g.fillStyle = `rgb(${v},${v - 1},${v - 3})`; g.fillRect(i * cw, j * ch, cw, ch);
     for (let k = 0; k < 26; k++) { g.fillStyle = `rgba(${rnd() < .5 ? 0 : 255},${rnd() < .5 ? 0 : 255},${rnd() < .5 ? 20 : 235},${rnd(.05)})`; g.fillRect(i * cw + rnd(cw), j * ch, 1, ch); }
-    g.fillStyle = 'rgba(20,20,22,.6)'; g.fillRect(i * cw, j * ch, 1.6, ch);
+    g.fillStyle = 'rgba(20,20,22,.48)'; g.fillRect(i * cw, j * ch, 1.6, ch);
   }
 });
 // Rugosidad (canal verde) del acero: varia poco de panel a panel, con cepillado

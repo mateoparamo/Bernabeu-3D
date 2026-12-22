@@ -86,18 +86,9 @@ export function sky() {
           vec2 g=v.xz/(v.y+.4)*210., f=fract(g)-.5;
           c+=step(.997,hash(floor(g)))*exp(-dot(f,f)*26.)*night*.36*smoothstep(.06,.32,y);
         }
-        if(env>.5 && v.y<.29) {
-          // Silueta urbana irregular y cristaleras en la sonda de reflexión.
-          float a=atan(v.z,v.x)*16.;
-          float block=hash(vec2(floor(a),2.));
-          float height=.045+.105*block+.08*step(.96,block);
-          if(v.y<height){
-            vec3 facade = hor*(.11+.32*block)+gl*.18*az;
-            vec2 grid = vec2(a*9.,v.y*95.);
-            float windows = step(.67,hash(floor(grid))) * step(.28,fract(grid.x)) * step(.46,fract(grid.y));
-            c=mix(facade,vec3(.016,.022,.045)+windows*vec3(.88,.52,.25),night);
-            c=mix(c,mix((hor+gl*.28)*vec3(.235,.207,.185),vec3(.038,.031,.027),night),smoothstep(.0,.16,-v.y));
-          }
+        if(env>.5 && v.y<0.) {
+          vec3 suelo = mix((hor+gl*.28)*vec3(.255,.239,.226), vec3(.041,.037,.035), night);
+          c = mix(c, suelo, smoothstep(0.,.11,-v.y));
         }
         gl_FragColor=vec4(c,1.);
       }`
@@ -107,4 +98,62 @@ export function sky() {
   // Dibujar tras los opacos permite descartar el cielo oculto por el estadio.
   mesh.renderOrder = 20;
   return { mesh, u };
+}
+
+// Entorno simplificado para el acero. Se dibuja sólo al calcular los
+// reflejos de una hora nueva. Las fachadas usan los contornos del mapa,
+// las mismas alturas del barrio y una altura de observación de 19 metros.
+export function reflejosUrbanos(zone, torres, cielo) {
+  const pos = [], uv = [], indices = [];
+  for (const [planta, , pisos, , , [x,z]] of zone.e) {
+    const torre = torres.find(([a,b]) => a === x && b === z);
+    const alto = torre?.[2] ?? 4.2 + (pisos - 1) * 3.05;
+    for (let i = 0; i < planta.length; i++) {
+      const [a,b] = planta[i], [c,d] = planta[(i+1) % planta.length];
+      const ancho = Math.hypot(c-a,d-b);
+      if (ancho < .4) continue;
+      const k = pos.length / 3;
+      pos.push(a,0,b, c,0,d, a,alto,b, c,alto,d);
+      uv.push(0,0, ancho/3.6,0, 0,alto/3.1, ancho/3.6,alto/3.1);
+      indices.push(k,k+1,k+2,k+2,k+1,k+3);
+    }
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  geo.setIndex(indices);
+  geo.computeVertexNormals();
+  const material = new THREE.ShaderMaterial({
+    uniforms: cielo.u, side: THREE.DoubleSide,
+    vertexShader: `
+      varying vec2 ventana;
+      varying vec3 n, lugar;
+      void main() {
+        ventana = uv;
+        n = normal;
+        lugar = position;
+        vec3 p = (position - vec3(0.,19.,0.)) / 16.;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(p,1.);
+      }`,
+    fragmentShader: `
+      uniform vec3 sun, hor, gl;
+      uniform float night;
+      varying vec2 ventana;
+      varying vec3 n, lugar;
+      void main() {
+        vec3 pared = n * (dot(n,lugar) > 0. ? -1. : 1.);
+        float luz = max(0.,dot(pared,sun));
+        vec2 celda = floor(ventana);
+        float azar = fract(sin(dot(celda,vec2(34.15,71.69))) * 656.03);
+        vec2 q = abs(fract(ventana)-.5);
+        float vidrio = (1.-smoothstep(.31,.43,max(q.x,q.y)));
+        vec3 color = hor * vec3(.32,.30,.275) + gl * luz * .21;
+        color = mix(color,hor*(.16+.28*azar),vidrio);
+        color += night * vidrio * smoothstep(.60,.78,azar) * vec3(.85,.54,.27);
+        gl_FragColor = vec4(color,1.);
+      }`
+  });
+  const edificio = new THREE.Mesh(geo,material);
+  edificio.frustumCulled = false;
+  return edificio;
 }

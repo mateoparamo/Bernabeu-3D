@@ -6,14 +6,35 @@ const { sin, cos, PI, TAU, abs, floor, rnd, pick, lerp, clamp, grids, merge, tex
 const D = THREE.DoubleSide, Std = o => new THREE.MeshStandardMaterial(o);
 
 // Fachadas: imagen de color, relieve, brillo y luz nocturna (8 ventanas x 8 plantas)
-const facade = f => new THREE.MeshStandardMaterial({ map: f[0], emissiveMap: f[1], emissive: '#fff', emissiveIntensity: 0, roughness: 1, ...(f[2] ? { normalMap: f[2], normalScale: new THREE.Vector2(1.15, 1.15), roughnessMap: f[3] } : {}) });
 export async function fachadas(low) {
-  const L = new THREE.TextureLoader(), t = async (n, c) => { const x = await L.loadAsync(`barrio/${n}.webp`); if (low && c && x.image.width > 1024) { const k = document.createElement('canvas'); k.width = x.image.width / 2; k.height = x.image.height / 2; k.getContext('2d').drawImage(x.image, 0, 0, k.width, k.height); x.image = k; } x.wrapS = x.wrapT = THREE.RepeatWrapping; x.anisotropy = 8; if (c) x.colorSpace = THREE.SRGBColorSpace; x.needsUpdate = true; return x; };
-  return { f: await Promise.all([0, 1, 2, 3, 4].map(k => Promise.all([t('f' + k, 1), t(`f${k}_e`, 1), ...(low ? [] : [t(`f${k}_n`), t(`f${k}_r`)])]))), baja: await Promise.all([t('baja', 1), t('baja_e', 1)]) };
+  const loader = new THREE.TextureLoader();
+  const t = async (name, color, size) => {
+    const x = await loader.loadAsync(`barrio/${name}.webp`);
+    if (low && x.image.width > size) {
+      const k = document.createElement('canvas');
+      k.width = size;
+      k.height = x.image.height / x.image.width * size;
+      k.getContext('2d').drawImage(x.image, 0, 0, k.width, k.height);
+      x.image = k;
+    }
+    x.wrapS = x.wrapT = THREE.RepeatWrapping;
+    x.anisotropy = 8;
+    if (color) x.colorSpace = THREE.SRGBColorSpace;
+    x.needsUpdate = true;
+    return x;
+  };
+  const [f, baja] = await Promise.all([
+    Promise.all([0, 1, 2, 3, 4].map(k => Promise.all([
+      t(`f${k}`, true, 1024), t(`f${k}_e`, true, 1024),
+      low ? null : t(`f${k}_n`, false), t(`f${k}_r`, false, 512)
+    ]))),
+    Promise.all([t('baja', true, 2048), t('baja_e', true, 1024)])
+  ]);
+  return { f, baja };
 }
 
 // ---- Suelo real: suelo.png guarda la distancia al borde de calzada (rojo) y de zona verde (verde)
-import { roofMaterial, rooftop, planeTree, contact, distantCar, vehicleShade } from './barrio.js';
+import { facade, storefront, walls, railings, awning, roofMaterial, rooftop, planeTree, contact, distantCar, vehicleShade } from './barrio.js';
 import { crowd, grounding } from './peatones.js';
 export const GU = { uWet: { value: 0 }, uRef: { value: null }, uRefM: { value: new THREE.Matrix4() }, uRefK: { value: 0 }, uTime: { value: 0 } };
 function groundMat(map, low) {
@@ -87,25 +108,88 @@ export function city({ low, zone, ground, coche, fach }) {
 
   out.torres = [];
   // ---- Edificios: plantas de OpenStreetMap, alturas estimadas
-  const F = fach.f.map(facade), W = F.map(() => []), shop = [], roofs = [], bal = [], toldo = [], parap = [];
-  const shopM = Std({ map: fach.baja[0], emissiveMap: fach.baja[1], emissive: '#fff', emissiveIntensity: 0, roughness: .75, side: D });
-  const poly = (P, H, fl, k, id, h = 4.2 + (fl - 1) * 3.05) => { let ar = 0; P.forEach((p, i) => { const q = P[(i + 1) % P.length]; ar += p[0] * q[1] - q[0] * p[1]; }); const o = floor(rnd(8)) / 8, far = Math.hypot(P[0][0], P[0][1]) > 380; let run = floor(rnd(8));
-    for (const L of [P, ...H]) L.forEach((a, i) => { const b = L[(i + 1) % L.length], len = Math.hypot(b[0] - a[0], b[1] - a[1]); if (len < .4) return; const n = Math.max(1, Math.round(len / 3.7)); W[k].push({ nu: 1, nv: 1, f: (u, t) => [lerp(a[0], b[0], u), lerp(far ? 0 : 4.2, h, t), lerp(a[1], b[1], u)], uv: (u, t) => [(run + u * n) / 8, o + t * (h - 4.2) / (3.05 * 8)] }); if (!far) shop.push({ nu: 1, nv: 1, f: (u, t) => [lerp(a[0], b[0], u), t * 4.2, lerp(a[1], b[1], u)], uv: (u, t) => [(run + u * len / 7.5) / 8, t] }); run += n;
-      const nx = (b[1] - a[1]) / len * Math.sign(ar), nz = -(b[0] - a[0]) / len * Math.sign(ar); if (!far) parap.push(G.box(len, 1.1, .3, (a[0] + b[0]) / 2, h + .5, (a[1] + b[1]) / 2, -Math.atan2(b[1] - a[1], b[0] - a[0]))); if (!far) parap.push(G.box(len, .28, .5, (a[0] + b[0]) / 2, 4.22, (a[1] + b[1]) / 2, -Math.atan2(b[1] - a[1], b[0] - a[0])));
-      if (!far && L === P && len > 8 && k !== 4) for (let f = 0; f < fl - 1; f++) for (let c = 0; c < n; c++) { if (k === 2 || (run - n + c) % 2 || (c + id) % 3 === 0) continue; const t = (c + .5) / n, y = 4.2 + f * 3.05; const e = [lerp(a[0], b[0], t) + nx * .62, y, lerp(a[1], b[1], t) + nz * .62, Math.atan2(nx, nz)]; if (len / n > 3) { bal.push(e); if (rnd() < .3) toldo.push(e); } } });
-    rooftop(P, H, h, roofs);
-  };
+  const F = fach.f.map(facade), W = F.map(() => []), shop = [], roofs = [], parap = [];
+  const bal = [], toldo = [], guards = [], sills = [];
+  const shopM = storefront(fach.baja);
   // Mismas plantas y patios en todos los dispositivos, hasta el límite del
   // mapa. En la distancia solo se omiten balcones, petos y escaparates.
-  zone.e.forEach(([P, H, fl, , , [x, z]], i) => {
-    const tower = TOWER.find(([a, b]) => a === x && b === z);
-    if (tower) out.torres.push(tower);
+  zone.e.forEach(([P, H, fl, , , [x, z]], id) => {
+    const tower = TOWER.findIndex(([a, b]) => a === x && b === z) + 1;
+    if (tower) out.torres.push(TOWER[tower - 1]);
     const k = tower ? 4 : fl < 4 ? pick([0, 1, 2, 4]) : z > 100 && z < 330 ? pick([4, 2, 4, 0]) : pick([0, 0, 1, 2, 3, 1, 4]);
-    poly(P, H, fl, k, i, tower?.[2]);
+    const height = tower ? TOWER[tower - 1][2] : 4.2 + (fl - 1) * 3.05;
+    const far = Math.hypot(...P[0]) > 380, start = far ? 0 : 4.2;
+    const floors = tower ? Math.round((height - start) / 3.6) : fl - (far ? 0 : 1);
+    const row = floor(rnd(8));
+    let run = floor(rnd(8));
+    for (const loop of [P, ...H]) loop.forEach((a, i) => {
+      const b = loop[(i + 1) % loop.length], dx = b[0] - a[0], dz = b[1] - a[1];
+      const len = Math.hypot(dx, dz);
+      if (len < .4) return;
+      // Guardar el primer vano al crear el paño. grids evalúa las funciones
+      // más tarde, cuando run ya ha recorrido el perímetro entero.
+      const n = Math.max(1, Math.round(len / 3.7)), first = run;
+      run += n;
+      W[k].push({
+        id, height, tower, nu: 1, nv: 1,
+        f: (u, t) => [a[0] + dx * u, lerp(start, height, t), a[1] + dz * u],
+        uv: (u, t) => [(first + u * n) / 8, (row + t * floors) / 8]
+      });
+      if (far) return;
+      // Ajustar módulos completos a la longitud del frente, sin partir las
+      // puertas en las esquinas. Los quiebros estrechos solo muestran piedra.
+      const modules = Math.max(1, Math.round(len / 7.5));
+      shop.push({
+        nu: 1, nv: 1, f: (u, t) => [a[0] + dx * u, t * 4.2, a[1] + dz * u],
+        uv: (u, t) => [(len < 3.6 ? .20 + u * .08 : first + u * modules) / 8, t]
+      });
+      const angle = -Math.atan2(dz, dx), cx = a[0] + dx / 2, cz = a[1] + dz / 2;
+      parap.push(G.box(len, 1.1, .3, cx, height + .5, cz, angle));
+      parap.push(G.box(len, .28, .5, cx, 4.22, cz, angle));
+      if (loop !== P || len < 2.4 || k === 4) return;
+      const nx = -dz / len, nz = dx / len, bay = len / n;
+      const near = Math.hypot(cx, cz) < (low ? 212 : 280);
+      for (let c = 0; c < n; c++) {
+        const tall = k === 2 || (first + c) % 2 === 0;
+        const balcony = len > 8 && k !== 2 && tall && (c + id) % 3 && bay > 3;
+        if (!near && !balcony) continue;
+        const u = (c + .5) / n, px = a[0] + dx * u, pz = a[1] + dz * u;
+        // Anchos y alturas de los huecos del atlas de herramientas/fachadas.
+        const width = [1.65, 1.8, 1.2, 1.55][k] * bay / 3.7 * (tall ? 1 : 1.05) + .21;
+        for (let f = 0; f < floors; f++) {
+          const y = 4.2 + f * 3.05;
+          if (balcony) {
+            const e = [px + nx * .57, y, pz + nz * .57, angle];
+            bal.push(e);
+            if (rnd() < .3) toldo.push(e);
+          } else if (near) {
+            const bottom = y + (tall ? .46 : 1.29);
+            sills.push([px + nx * .10, bottom - .04, pz + nz * .10, angle, width]);
+            if (k === 2) guards.push([px + nx * .10, bottom - .04, pz + nz * .10, angle, width]);
+          }
+        }
+      }
+    });
+    rooftop(P, H, height, roofs);
   });
-  F.forEach((m, i) => { m.side = D; if (W[i].length) add(grids(W[i]), m); out.win.push(m); }); add(grids(shop), shopM); out.shop = shopM; add(merge(roofs), roofMaterial()); add(merge(parap), Std({ color: '#cbbfae', roughness: .9 }));
-  inst(merge([G.box(3, .16, 1.15), G.box(3, .05, .05, 0, 1.02, .55), G.box(.05, 1, .05, 1.47, .5, .55), G.box(.05, 1, .05, -1.47, .5, .55), G.box(3, .7, .03, 0, .45, .56)]), Std({ color: '#cfc7b9', roughness: .8 }), bal, (M, p, i) => put(M, i, p[0], p[1], p[2], p[3]), false);
-  inst(new THREE.PlaneGeometry(2.9, 1.5).rotateX(-1.05).translate(0, 2.35, .25), Std({ color: '#2f5a3c', roughness: .9, side: D }), toldo, (M, p, i) => { put(M, i, p[0], p[1], p[2], p[3]); M.setColorAt(i, cc.set(pick(['#ffffff', '#ffffff', '#d8b48a', '#c9d6e0']))); }, false);
+  F.forEach((m, i) => {
+    if (W[i].length) add(walls(W[i]), m);
+    out.win.push(m);
+  });
+  add(grids(shop), shopM);
+  out.shop = shopM;
+  add(merge(roofs), roofMaterial());
+  add(merge(parap), Std({ color: '#cbbfae', roughness: .9 }));
+  const stone = Std({ color: '#d3cabc', roughness: .82 });
+  inst(G.box(3, .16, 1.19), stone, bal, (M, p, i) => put(M, i, ...p));
+  inst(G.box(1, .085, .26), stone, sills, (M, [x, y, z, angle, width], i) => {
+    M.setMatrixAt(i, mt.makeRotationY(angle).scale(v.set(width, 1, 1)).setPosition(x, y, z));
+  }, false);
+  railings(inst, bal, guards);
+  inst(...awning(), toldo, (M, p, i) => {
+    put(M, i, ...p);
+    M.setColorAt(i, cc.set(pick(['#466042', '#546c4d', '#a16b46', '#526d78'])));
+  });
   const LO = locales({ zone, add, inst }); out.bares = LO.bares; out.rotulos = LO.rotulos; out.nums = LO.nums; out.interior = LO.uI; out.cruz = LO.cruz;
   // ---- Arboles
   const leaf = tex(256, 256, (g, w, h) => { for (let i = 0; i < 260; i++) { const a = rnd(TAU), r = (102 + 13 * cos(a * 5 + .4)) * Math.sqrt(rnd()), x = w / 2 + cos(a) * r, y = h / 2 + sin(a) * r, l = rnd(83, 163); g.save(); g.translate(x, y); g.rotate(rnd(TAU)); g.fillStyle = `rgb(${l * .74},${l},${l * .46})`; g.beginPath(); g.moveTo(-13, 0); g.lineTo(-5, -8); g.lineTo(2, -5); g.lineTo(13, 0); g.lineTo(3, 5); g.lineTo(-4, 9); g.closePath(); g.fill(); g.strokeStyle = 'rgba(20,30,8,.35)'; g.beginPath(); g.moveTo(-12, 0); g.lineTo(12, 0); g.stroke(); g.restore(); } }, { clamp: true });
@@ -294,7 +378,8 @@ export function city({ low, zone, ground, coche, fach }) {
         sprite(p);
       }
     }
-    nearPeople.sort((a, b) => a.d - b.d);
+    // Reservar un cuerpo 3D para quien contesta incluso en un grupo denso.
+    nearPeople.sort((a, b) => Number(!!b.wave) - Number(!!a.wave) || a.d - b.d);
     Q.begin();
     for (const p of nearPeople) {
       p.on = Q.body(p, Math.sqrt(p.d));
@@ -313,7 +398,9 @@ export function city({ low, zone, ground, coche, fach }) {
     }
     return candidate;
   };
+  out.saludar = (p, yaw, cam) => pedestrians?.greet(p, yaw, out.eye, cam) ?? null;
   out.hablar = o => {
+    pedestrians.finishWave(o);
     if (!o.talk) o.clip0 = o.clip;
     o.talk = 5;
     o.clip = 'habla';

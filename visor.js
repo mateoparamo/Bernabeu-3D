@@ -1,5 +1,9 @@
 // Iconos vectoriales del visor. Las etiquetas accesibles residen en los botones.
 const paths = {
+  camara: 'M3 6h4l2-3h6l2 3h4q1 0 1 1v12q0 1-1 1H3q-1 0-1-1V7q0-1 1-1ZM16 13a4 4 0 1 1-8 0 4 4 0 1 1 8 0Z',
+  vuelo: 'M2 10 22 2 14 22l-3.5-8.5ZM10.5 13.5 22 2',
+  arriba: 'M12 20V4m-7 7 7-7 7 7',
+  abajo: 'M12 4v16m-7-7 7 7 7-7',
   mapa: 'M3 5l6-2 6 2 6-2v16l-6 2-6-2-6 2ZM9 3v16m6-14v16',
   anterior: 'M15 5l-7 7 7 7', siguiente: 'M9 5l7 7-7 7',
   cerrar: 'M5 5l14 14M19 5 5 19',
@@ -42,20 +46,20 @@ export function reloj(text, night) {
 }
 
 export function visor({ zoom, north, sound }) {
-  const paneles = [$('#ajustes'), $('#tiempo')];
+  const paneles = [$('#ajustes'), $('#tiempo'), $('#objetivo')];
   function abrir(boton) {
     for (const b of paneles) {
       b.setAttribute('aria-expanded', b === boton);
       document.getElementById(b.getAttribute('aria-controls')).hidden = b !== boton;
     }
-    document.body.classList.toggle('abierto', boton === $('#ajustes'));
+    document.body.classList.toggle('abierto', boton === $('#ajustes') || boton === $('#objetivo'));
   }
   for (const b of paneles) b.onclick = () => abrir(b.getAttribute('aria-expanded') === 'true' ? null : b);
   document.addEventListener('pointerdown', e => {
-    if (!e.target.closest('.flotante,#tiempo,#ajustes')) abrir(null);
+    if (!e.target.closest('.flotante,#tiempo,#ajustes,#objetivo')) abrir(null);
   });
   document.addEventListener('keydown', e => {
-    if (e.key !== 'Escape' || $('#recorrido').open) return;
+    if (e.key !== 'Escape' || $('dialog[open]')) return;
     const b = paneles.find(b => b.getAttribute('aria-expanded') === 'true');
     if (b) { abrir(null); b.focus(); }
     else if (document.body.classList.contains('limpio')) $('#plegar').click();
@@ -65,7 +69,7 @@ export function visor({ zoom, north, sound }) {
     $('#hora').value = btn.dataset.h;
     $('#hora').dispatchEvent(new Event('input'));
   };
-  for (const btn of document.querySelectorAll('[data-v],#techo,#campo,#play,#mapa')) btn.addEventListener('click', () => abrir(null));
+  for (const btn of document.querySelectorAll('[data-v],[data-modo],#captura,#techo,#campo,#play,#mapa')) btn.addEventListener('click', () => abrir(null));
   $('#norte').onclick = north;
   $('#acercar').onclick = () => zoom(.83);
   $('#alejar').onclick = () => zoom(1/.83);

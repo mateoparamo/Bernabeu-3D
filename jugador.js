@@ -3,10 +3,17 @@ import * as THREE from 'three';
 import * as H from './personas.js';
 import * as G from './geo.js';
 import { apoyo, avanzar } from './aficion.js';
+import { accesorios } from './accesorios.js';
 import { PASILLOS, avance, lateral, peldaños, pasilloCercano, posicionPasillo, butacaJuntoA } from './pasillos.js';
 const { sin, cos, PI, abs, min, max, hypot, floor, TAU, clamp, lerp, smooth, TIERS, rnd, pick } = G, atan2 = Math.atan2, wrap = a => atan2(sin(a), cos(a));
 export const QUIEN = [['h08', 'Dani'], ['h16', 'Hugo'], ['h12', 'Samu'], ['h06', 'Álex'], ['h02', 'Marcos'], ['h04', 'Leo'], ['m01', 'Lucía'], ['m08', 'Carla'], ['m17', 'Nora'], ['m05', 'Inés']];
-export const GESTOS = [['saluda', 'Saludar'], ['aplaude', 'Aplaudir'], ['anima', 'Animar'], ['anima2', 'Saltar y cantar'], ['baila', 'Bailar'], ['foto', 'Hacer foto'], ['movil', 'Mirar el móvil']];
+export const GESTOS = [
+  ['saluda', 'Saludar'], ['aplaude', 'Aplaudir'], ['anima', 'Animar'],
+  ['anima2', 'Saltar y cantar'], ['baila', 'Bailar'], ['foto', 'Hacer foto'],
+  ['movil', 'Mirar el móvil'], ['rie', 'Reír'], ['mira', 'Mirar alrededor'],
+  ['encoge', 'Encogerse de hombros']
+];
+const dePie = new Set(['anima', 'anima2', 'baila']);
 const FRASES = ['Hoy ganamos, ya verás.', 'He quedado en la entrada y no aparece nadie.', '¿Entras ya? Yo me tomo algo antes.', 'Vengo desde Valencia, cuatro horas de coche.', 'Con la cubierta cerrada se oye muchísimo.', 'Es la primera vez que traigo a mi padre.', '¿Sabes si queda mucho para que empiece?', 'La fachada de noche impresiona más.', 'Mi abuelo ya venía al viejo Chamartín.', 'Dicen que el césped se guarda bajo tierra.', 'Hoy se cae el estadio, qué ambiente.', 'La cola de la entrada va rápida, tranquilo.', 'Yo firmo un dos a uno.', '¿Has visto la bufanda blanca? La quiero.'];
 export const AISLES = PASILLOS.filter(p => p.acceso).map(p => p.cx).reverse();
 export class Jugador {
@@ -21,7 +28,10 @@ export class Jugador {
     this.animar = pose => this.ajustar(pose);
     // Bufanda: collar y dos caidas
     const c = document.createElement('canvas'); c.width = 64; c.height = 512; const g = c.getContext('2d'); for (let i = 0; i < 16; i++) { g.fillStyle = i % 2 ? '#4a2a86' : '#f2f0ea'; g.fillRect(0, i * 32, 64, 32); } for (let i = 0; i < 900; i++) { g.fillStyle = `rgba(0,0,0,${Math.random() * .12})`; g.fillRect(Math.random() * 64, Math.random() * 512, 1, 5); } const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.wrapS = t.wrapT = THREE.RepeatWrapping;
-    const ring = new THREE.TorusGeometry(.098, .038, 10, 26).rotateX(PI / 2).scale(1.08, 1.5, 1).rotateX(-.30).translate(0, 1.515, .012); { const u = ring.attributes.uv; for (let i = 0; i < u.count; i++) u.setXY(i, u.getY(i), u.getX(i) * 1.4); } const tira = (x, l, y0) => { const q = new THREE.BoxGeometry(.105, l, .02, 1, 8).translate(x, y0 - l / 2, 0); const p = q.attributes.position; for (let i = 0; i < p.count; i++) { const k = (y0 - p.getY(i)) / l; p.setZ(i, p.getZ(i) - .085 - .062 * smooth(0, .3, k) + .012 * k); } q.computeVertexNormals(); return q; }; this.bufG = G.merge([ring, tira(.062, .46, 1.49), tira(-.066, .36, 1.49)]); this.buf = new THREE.Mesh(this.bufG, new THREE.MeshStandardMaterial({ map: t, roughness: .95 })); this.buf.matrixAutoUpdate = false; this.buf.castShadow = true; this.buf.userData.vivo = 1; this.buf.visible = false; this.group.add(this.buf); this.mats = [this.buf.material]; this.elige(0); }
+    const ring = new THREE.TorusGeometry(.098, .038, 10, 26).rotateX(PI / 2).scale(1.08, 1.5, 1).rotateX(-.30).translate(0, 1.515, .012); { const u = ring.attributes.uv; for (let i = 0; i < u.count; i++) u.setXY(i, u.getY(i), u.getX(i) * 1.4); } const tira = (x, l, y0) => { const q = new THREE.BoxGeometry(.105, l, .02, 1, 8).translate(x, y0 - l / 2, 0); const p = q.attributes.position; for (let i = 0; i < p.count; i++) { const k = (y0 - p.getY(i)) / l; p.setZ(i, p.getZ(i) - .085 - .062 * smooth(0, .3, k) + .012 * k); } q.computeVertexNormals(); return q; }; this.bufG = G.merge([ring, tira(.062, .46, 1.49), tira(-.066, .36, 1.49)]); this.buf = new THREE.Mesh(this.bufG, new THREE.MeshStandardMaterial({ map: t, roughness: .95 })); this.buf.matrixAutoUpdate = false; this.buf.castShadow = true; this.buf.userData.vivo = 1; this.buf.visible = false; this.group.add(this.buf); this.mats = [this.buf.material];
+    this.objetos = accesorios(this.group, this.mats);
+    this.elige(0);
+  }
   elige(i) {
     // En móvil sólo se cargan algunos modelos. Saltar los ausentes permite
     // conservar el nombre, las texturas y el esqueleto de cada personaje.
@@ -83,20 +93,25 @@ export class Jugador {
   // ctl: { f, s, run }
   tick(dt, ctl, cel) {
     const E = this.E, a = this.a; if (this.lock > 0) this.lock -= dt; const l = min(1, hypot(ctl.f, ctl.s)); let sp = 0;
-    if (this.act?.d && (this.act.t += dt) >= this.act.d) this.act = null;
+    if (this.act) {
+      this.act.t += dt;
+      if (this.act.d && this.act.t >= this.act.d) this.act = null;
+    }
     if (this.sit) {
       const s = this.sit; s.t += dt;
       if (s.out) {
         if (s.t >= 1.15) {
           this.sit = null;
           this.p.copy(s.from);
-          this.fp = false;
           if (s.siguiente) this.gesto(s.siguiente);
         }
       } else {
         if (s.t > 1.33 && a.cur.name === 'sienta') a.play('sent', { fade: .27 });
         if (l > .1 && s.t > 1.6) this.levanta();
-        else if (s.t > 1.6 && !this.act) a.play(cel > .55 ? 'aplaude' : 'sent', { fade: .36 });
+        else if (s.t > 1.6 && s.pendiente) {
+          this.gesto(s.pendiente);
+          s.pendiente = null;
+        } else if (s.t > 1.6 && !this.act) a.play(cel > .55 ? 'aplaude' : 'sent', { fade: .36 });
       }
     }
     else if (l > .05 && !(this.lock > 0)) {
@@ -153,6 +168,11 @@ export class Jugador {
     a.M.visible = !this.fp;
     // H.huesos es compartido. Leerlo antes de actualizar la multitud.
     this.contacto(this);
+    this.objetos(this);
+    if (this.act?.n === 'foto' && !this.act.disparo && this.act.t >= 2.6) {
+      this.act.disparo = true;
+      this.onfoto?.();
+    }
     if (this.scarf) { bm.fromArray(H.huesos[4]).multiply(iv.fromArray(a.A.inv[4])); this.buf.matrix.copy(a.o.matrix).multiply(bm); if (a.A.pel < .9) this.buf.matrix.multiply(sc.makeTranslation(0, a.A.g === 'f' ? -.055 : 0, 0)); } this.buf.visible = this.scarf && a.M.visible;
   }
   pasa(r) { this.reg = r; this.onreg?.(r); }
@@ -171,7 +191,7 @@ export class Jugador {
       if (a.cur.name === 'sienta') pose.p[2] -= .45 * k;
       else {
         if (a.prev?.name === 'sienta') pose.p[2] -= .45 * (1 - k);
-        // Aplausos y móvil usan la parte superior de una captura de pie.
+        // Los gestos usan la parte superior de una captura de pie.
         // Mantener la pelvis y las piernas sobre la butaca durante el gesto.
         if (a.cur.name !== 'sent' || (a.prev?.name !== 'sienta' && a.k < 1)) {
           H.sample(this.P.clips.sent[a.A.g], s.t, this.sentado);
@@ -190,15 +210,24 @@ export class Jugador {
   }
   gesto(n) {
     if (this.sit?.out) return;
-    if (this.sit && !['aplaude', 'movil'].includes(n)) {
+    if (this.sit && this.sit.t <= 1.6) {
+      this.sit.pendiente = n;
+      return;
+    }
+    if (this.sit && dePie.has(n)) {
       this.sit.siguiente = n;
       this.levanta();
       return;
     }
+    if (n === 'movil' && this.act?.n === 'movil') {
+      this.act = null;
+      this.a.play(this.sit ? 'sent' : 'parado');
+      return;
+    }
     const c = this.P.clips[n][this.a.A.g];
-    this.act = { n, t: 0, d: c.loop ? (n === 'movil' ? 0 : 9) : c.n / c.fps };
+    const repetir = dePie.has(n) || n === 'aplaude';
+    this.act = { n, t: 0, d: n === 'movil' ? 0 : repetir ? 9 : c.n / c.fps };
     this.a.play(n, { fade: .25, force: true });
-    if (n === 'foto') this.onfoto?.();
   }
   sienta() {
     const t = TIERS[this.nivel], p = this.pasillo;
