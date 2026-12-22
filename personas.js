@@ -42,25 +42,180 @@ export function skin(A, pose, arr, o) {
 }
 let numT; const digits = () => { if (numT) return numT; const c = document.createElement('canvas'); c.width = 2048; c.height = 256; const g = c.getContext('2d'); g.fillStyle = '#000'; g.fillRect(0, 0, 2048, 256); g.fillStyle = '#fff'; g.textAlign = 'center'; g.font = '700 118px Outfit,Arial,sans-serif'; for (let i = 0; i < 32; i++) if (i) g.fillText(String(i), (i % 16) * 128 + 64, (i >> 4) * 128 + 106, 112); numT = new THREE.CanvasTexture(c); numT.anisotropy = 8; numT.flipY = false; return numT; };
 export const uTP = { value: 0 };
+// Coordenadas en reposo. El estampado sigue el tejido durante la animación.
+// La derivada de cada franja limita el contraste al alejar la cámara.
+const uniforme = `
+  uniform sampler2D uNum;
+  #ifdef AFICION
+    uniform float uCinta;
+  #endif
+  float ribete(float d, float ancho) {
+    float px = max(.0001, .5*fwidth(d));
+    return clamp((ancho - abs(d) + px) / (2.*px), 0., 1.) * min(1., ancho/px);
+  }
+  vec3 equipacion(vec3 base, vec3 p, vec2 uv, vec4 color) {
+    float claro = smoothstep(.25, .48, dot(color.rgb, vec3(.21,.72,.07)));
+    vec3 tinta = mix(vec3(.94,.89,.76), vec3(.017,.029,.074), claro);
+    vec3 oro = vec3(.66,.38,.09);
+    float ax = abs(p.x);
+    #ifdef AFICION
+      float manga = ax * .82 - (p.y-1.3) * .57;
+      float banda = ribete(manga-uCinta,.012) * smoothstep(.16,.19,ax) * step(1.15,p.y);
+      base = mix(base, tinta, .87*banda*step(.5,color.a));
+    #else
+    float cuello = length((uv - vec2(.252,.48)) * vec2(46.,34.));
+    float manga = ax * .82 - (p.y-1.3) * .57;
+    float puno = ribete(manga-.283,.011) * step(1.16,p.y) * smoothstep(.19,.22,ax);
+    float media = ribete(p.y-.403,.009);
+    float borde = ribete(p.y-.61,.006);
+    float costado = ribete(p.z+.019,.013) * smoothstep(.12,.16,ax)
+      * smoothstep(.57,.63,p.y) * (1.-smoothstep(1.22,1.31,p.y));
+    float rib = max(max(puno,media), max(borde,.72*costado));
+    float hilo = max(ribete(cuello-1.12,.125),ribete(p.y-.379,.004));
+    base = mix(base, tinta, .87 * rib);
+    base = mix(base, oro, .8 * hilo);
+
+    #endif
+    // Dorsal y numero de la pernera en la misma celda del atlas.
+    float n = clamp(floor(color.a + .5), 0., 31.);
+    #ifdef AFICION
+      vec2 local = p.z > .04 ? (p.xy - vec2(-.112,1.116)) / vec2(.224,.246) : vec2(-1.);
+    #else
+    vec2 frente = (vec2(-p.x,p.y) - vec2(.059,.657)) / vec2(.092,.10);
+    vec2 espalda = (p.xy - vec2(-.128,1.092)) / vec2(.256,.278);
+    vec2 local = p.z > .02 ? espalda : frente;
+    #endif
+    vec2 celda = vec2(mod(n,16.),floor(n/16.));
+    vec2 pos = (celda + clamp(vec2(local.x,1.-local.y),.004,.996)) / vec2(16.,2.);
+    vec2 gradX = dFdx(pos), gradY = dFdy(pos);
+    if(n > .5 && all(greaterThan(local,vec2(0.))) && all(lessThan(local,vec2(1.)))) {
+      float impreso = textureGrad(uNum, pos, gradX, gradY).r;
+      base = mix(base, tinta, impreso);
+    }
+    return base;
+  }
+`;
+
+// El atlas Rocketbox separa cuerpo (izquierda), cabeza (derecha arriba)
+// y mechones con transparencia. En el cuerpo, alfa 205 indica tela teñible.
+const superficie = `
+  vec4 muestra = texture2D(map, vMapUv);
+  float cuerpo = 1. - step(.5, vMapUv.x);
+  float tarjetas = (1.-cuerpo) * step(.625,vMapUv.y);
+  float cara = 1. - cuerpo - tarjetas;
+  float tela = cuerpo * (1.-smoothstep(.85,.96,muestra.a));
+  float calzado = cuerpo * (1.-smoothstep(.085,.15,vRest.y));
+  float lum = dot(muestra.rgb,vec3(.21,.72,.07));
+  float piel = smoothstep(.008,.075,muestra.r-muestra.b) * smoothstep(.006,.065,lum);
+  piel *= (1.-tarjetas)*(1.-tela)*(1.-calzado);
+  float pelo = max(tarjetas, cara*(1.-smoothstep(.026,.105,lum)) * step(vMapUv.y,.31));
+  float ojo = cara*(1.-smoothstep(.82,1.,length((vMapUv-vec2(.632,.583))*vec2(31.,26.))));
+  piel *= (1.-ojo)*(1.-pelo);
+
+  vec3 tejido = vC.rgb * muestra.rgb * 1.34;
+  #if defined(EQUIPACION) || defined(AFICION)
+    tejido = equipacion(tejido,vRest,vMapUv,vC);
+  #endif
+  #ifdef EQUIPACION
+    // El mismo dorsal conserva sus acabados entre niveles de detalle.
+    float variante = fract(vC.a*.61803399 + vC.g);
+    muestra.rgb *= 1. + piel * (variante-.5)*vec3(.25,.32,.38);
+    vec3 bota = mix(vec3(.19,.62,.9),vec3(.97,.31,.095),step(.5,variante));
+    muestra.rgb = mix(muestra.rgb, muestra.rgb*bota, calzado*.72);
+  #endif
+  vec3 albedo = mix(muestra.rgb, tejido, tela);
+  // Trama de punto con filtrado por tamano en pantalla.
+  vec2 trama = vMapUv * vec2(680.,382.);
+  vec2 huella = fwidth(trama);
+  float cerca = 1.-smoothstep(.16,.55,max(huella.x,huella.y));
+  float punto = sin(6.2831853*trama.x) * sin(6.2831853*trama.y);
+  albedo *= 1. + .092*tela*cerca*punto;
+  // Oclusion en la suela y bajo el menton.
+  albedo *= mix(.53,1.,smoothstep(.012,.097,vRest.y));
+  float bajoBarbilla = smoothstep(.293,.351,vMapUv.y) * (1.-smoothstep(.355,.434,vMapUv.y));
+  albedo *= 1.-.17*piel*cara*bajoBarbilla;
+  diffuseColor *= vec4(albedo, mix(1., muestra.a, tarjetas));
+`;
+
+const acabados = `
+  #include <roughnessmap_fragment>
+  roughnessFactor = mix(roughnessFactor, .71 + .05*cerca*punto, tela);
+  roughnessFactor = mix(roughnessFactor, .48, calzado);
+  roughnessFactor = mix(roughnessFactor, .56 + .09*(1.-lum), pelo);
+  roughnessFactor = mix(roughnessFactor, .55 + .07*(1.-lum), piel);
+  roughnessFactor = mix(roughnessFactor, .24, ojo);
+`;
+
 // modo: 'bucle' (todas las animaciones en la textura) o 'vivo' (una fila por personaje, reescrita en cada fotograma)
 export function bodyMaterial(A, tex, { interp = true, o = {} } = {}) {
-  const m = new THREE.MeshStandardMaterial({ map: A.map, normalMap: A.nor, roughness: .82, alphaTest: .42, side: THREE.DoubleSide, normalScale: new THREE.Vector2(.9, -.9), ...o }), H = tex.image.height;
+  const futbol = A.id.startsWith('fut');
+  const aficion = !futbol && A.tinte && tex.image.height === 1;
+  const m = new THREE.MeshStandardMaterial({
+    map: A.map, normalMap: A.nor, roughness: .82, alphaTest: .38,
+    side: THREE.DoubleSide, normalScale: new THREE.Vector2(.88, -.88), ...o
+  });
+  const variante = futbol ? 'EQUIPACION' : aficion ? 'AFICION' : '';
+  if (variante) m.defines[variante] = 1;
+  const cabeza = new THREE.Vector3().setFromMatrixPosition(new THREE.Matrix4().fromArray(A.inv[HU.cabeza]).invert());
+  cabeza.y += .095;
   const skinV = `
     attribute vec4 aJ, aW; attribute vec4 aA; attribute vec4 aC; uniform sampler2D uB; uniform float uTP; varying vec3 vRest; flat varying vec4 vC;
     vec4 hueso(int i, int r){ return texelFetch(uB, ivec2(i, r), 0); }
     mat4 pose(){ float f = aA.z>0. ? mod(uTP*aA.z+aA.w, aA.y) : 0.; int r0=int(aA.x+floor(f)); ${interp ? 'int r1=int(aA.x+mod(floor(f)+1., max(aA.y,1.))); float k=fract(f);' : ''} vec4 a=vec4(0.), b=vec4(0.), c=vec4(0.);
       for(int i=0;i<4;i++){ float w=aW[i]; if(w<=0.) continue; int j=int(aJ[i]+.5)*3; ${interp ? 'a+=w*mix(hueso(j,r0),hueso(j,r1),k); b+=w*mix(hueso(j+1,r0),hueso(j+1,r1),k); c+=w*mix(hueso(j+2,r0),hueso(j+2,r1),k);' : 'a+=w*hueso(j,r0); b+=w*hueso(j+1,r0); c+=w*hueso(j+2,r0);'} }
       return transpose(mat4(a,b,c,vec4(0.,0.,0.,1.))); }`;
-  const inj = s => { s.uniforms.uB = { value: tex }; s.uniforms.uTP = uTP; s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\n' + skinV).replace('#include <begin_vertex>', 'vec3 transformed=(PM*vec4(position,1.)).xyz;'); };
+  // Misma transformación esquelética para color y profundidad.
+  function inj(s, profundidad) {
+    s.uniforms.uB = { value: tex };
+    s.uniforms.uTP = uTP;
+    const pose = profundidad ? 'mat4 PM=pose();' : '';
+    s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\n' + skinV)
+      .replace('#include <begin_vertex>', pose + 'vec3 transformed=(PM*vec4(position,1.)).xyz;');
+  }
   m.onBeforeCompile = s => {
-    inj(s); s.uniforms.uNum = { value: digits() }; s.vertexShader = s.vertexShader.replace('#include <beginnormal_vertex>', 'mat4 PM=pose(); vRest=position; vC=aC; float hebra=step(.5,uv.x)*step(.625,uv.y)*step(1.45,position.y); vec3 objectNormal=mat3(PM)*mix(normal,normalize(position-vec3(0.,1.62,.0)),hebra*.8);');
-    s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vRest; flat varying vec4 vC; uniform sampler2D uNum;')
-      .replace('#include <map_fragment>', `vec4 T=texture2D(map,vMapUv); float cuerpo=step(vMapUv.x,.4995); float tela=cuerpo*smoothstep(.97,.86,T.a); vec3 bc=T.rgb; if(tela>0.){ vec3 tc=vC.rgb*T.rgb*1.42; ${A.id.startsWith('fut') ? `if(vC.a>.5){ vec2 u=vec2(-1.); if(vRest.z>.0) u=(vec2(vRest.x,vRest.y)-vec2(-.13,1.10))/vec2(.26,.27); else if(vRest.y<1.) u=(vec2(-vRest.x,vRest.y)-vec2(.07,.70))/vec2(.09,.10); if(u.x>0.&&u.x<1.&&u.y>0.&&u.y<1.){ float n=floor(vC.a+.5); vec2 c=vec2(mod(n,16.),floor(n/16.)); float d=texture2D(uNum,vec2((c.x+u.x)/16.,(c.y+1.-u.y)*.5)).r; tc=mix(tc,vC.g>.4?vec3(.03,.035,.09):vec3(.8),d); } }` : ''} bc=mix(bc,tc,tela); }
-        diffuseColor=vec4(bc, cuerpo>.5?1.:T.a);`)
-      .replace('#include <normal_fragment_begin>', '#include <normal_fragment_begin>\nnormal*=faceDirection; nonPerturbedNormal=normal;')
-      .replace('#include <roughnessmap_fragment>', 'float roughnessFactor=mix(roughness,vMapUv.y>.625?.95:.6,1.-cuerpo);');
+    inj(s, false);
+    s.uniforms.uCabeza = { value: cabeza };
+    if (variante) s.uniforms.uNum = { value: digits() };
+    if (aficion) s.uniforms.uCinta = { value: ({ h16: .205, m17: .147, m01: .252 })[A.id] ?? .234 };
+    s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nuniform vec3 uCabeza;')
+      .replace('#include <beginnormal_vertex>', `
+        mat4 PM = pose();
+        vRest = position;
+        vC = aC;
+        vec3 nPersona = normal;
+        if(uv.x>.5 && uv.y>.625) {
+          vec3 radio = position-uCabeza;
+          radio.y *= .73;
+          vec3 radial = radio * inversesqrt(max(dot(radio,radio),.000001));
+          nPersona = mix(normal,radial,.82);
+        }
+        vec3 objectNormal = mat3(PM)*nPersona;`);
+    s.fragmentShader = s.fragmentShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vRest; flat varying vec4 vC;\n' + (variante ? uniforme : ''))
+      .replace('#include <map_fragment>', superficie)
+      .replace('#include <roughnessmap_fragment>', acabados)
+      // Three ya invierte la normal del reverso. Solo los mechones llevan
+      // una normal radial común a ambas caras, incluso al mover la cabeza.
+      .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
+        normal = normalize(mix(normal, nonPerturbedNormal, .27*piel));
+        if(tarjetas > .5) normal = nonPerturbedNormal * faceDirection;`)
+      .replace('#include <lights_fragment_end>', `#include <lights_fragment_end>
+        float rasante = 1. - saturate(dot(normal,geometryViewDir));
+        vec3 rebote = reflectedLight.indirectDiffuse;
+        reflectedLight.indirectDiffuse += rebote * piel * vec3(.16,.075,.046) * rasante;
+        reflectedLight.indirectSpecular *= 1. - .27 * piel;
+        reflectedLight.indirectSpecular += rebote * (.24*pelo + .08*tela) * rasante * rasante;`);
   };
-  m.customProgramCacheKey = () => 'persona' + (A.id.startsWith('fut') ? 'f' : '') + interp; const d = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking }); d.onBeforeCompile = s => { inj(s); s.vertexShader = s.vertexShader.replace('vec3 transformed=', 'mat4 PM=pose(); vRest=position; vC=aC; vec3 transformed=').replace('#include <project_vertex>', 'if(uv.x>.5&&uv.y>.625) transformed=vec3(0.,.9,0.);\n#include <project_vertex>'); }; d.customProgramCacheKey = () => 'personaD' + interp; m.userData.depth = d; return m;
+  m.customProgramCacheKey = () => 'persona2-' + variante + '-' + interp;
+  // El recorte alfa de las tarjetas de pelo debe proyectar su silueta real.
+  // Los píxeles de tela (205/255) siempre superan el umbral.
+  const d = new THREE.MeshDepthMaterial({
+    depthPacking: THREE.RGBADepthPacking, map: A.map, alphaTest: m.alphaTest, side: m.side
+  });
+  d.onBeforeCompile = s => inj(s, true);
+  d.customProgramCacheKey = () => 'personaD2-' + interp;
+  m.userData.depth = d;
+  return m;
 }
 const htex = (d, w, h) => { const u = new Uint16Array(d.length); for (let i = 0; i < d.length; i++) u[i] = THREE.DataUtils.toHalfFloat(d[i]); const t = new THREE.DataTexture(u, w, h, THREE.RGBAFormat, THREE.HalfFloatType); t.needsUpdate = true; return t; };
 const ftex = (data, w, h) => { const t = new THREE.DataTexture(data, w, h, THREE.RGBAFormat, THREE.FloatType); t.needsUpdate = true; return t; };

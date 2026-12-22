@@ -15,6 +15,10 @@ const CALLE = [
 const ESTADIO = [['Arzábal Bernabéu', -162, 13, 0, '#17181a', '#f3efe6', 5], ['Starbucks', 2, 14, 1, '#0b4a35', '#ffffff', 5], ['Taquillas centrales', 35, 12, 4, '#17181a', '#ffffff', 0], ['Bernabéu Market', 59, 15, 0, '#17181a', '#ffd27a', 5], ['Plaza Mahou', 66.5, 13, 0, '#7d1420', '#ffffff', 5], ['Tienda Oficial', 94, 17, 2, '#17181a', '#ffffff', 0], ['Puerta 57', 108.5, 12, 0, '#17181a', '#e7c98a', 4], ['KO by 99 Sushi Bar, planta 10', 123, 9, 4, '#17181a', '#ffffff', 0]];
 export const PUERTAS = [[24, -71], [25, -94], [26, -116], [27, -151], [28, -170], [29, 175], [30, 155], [58, 116], [57, 101.5], [56, 86], [55, 79], [54, 73], [53, 52], [52, 25], [51, 15], [50, -8], [49, -21], [23, -56]];
 
+// El README original solo documenta las asociaciones de las puertas 28 y 54.
+// El resto de índices sirve para construir el modelo, no para orientar a visitantes.
+const documentada = n => n === 28 || n === 54;
+
 // Interiores: pared del fondo (izquierda) y plano medio con gente (derecha), una fila por tipo
 function interiores() {
   return tex(2048, 2560, (g, W, H) => { g.clearRect(0, 0, W, H); const h = 512, w = 1024;
@@ -36,9 +40,9 @@ export function locales({ zone, add, inst }) {
   const out = { bares: [], sentados: [], puertas: [] }, C = new THREE.Color(), PI2 = PI / 2, cg = [], gl = [], sg = [], ng = [], mesas = [], sillas = [];
   const pinta = (g, c) => { g = g.index ? g.toNonIndexed() : g; const n = g.attributes.position.count, a = new Float32Array(n * 3); C.set(c); for (let i = 0; i < n; i++) C.toArray(a, i * 3); g.setAttribute('color', new THREE.BufferAttribute(a, 3)); return g; };
   // ---- Laminas de rotulos y numeros
-  const R = [...CALLE.map(l => [l[0], l[5], l[6]]), ...ESTADIO.map(l => [l[0], l[4], l[5]]), ...PUERTAS.map(p => ['Puerta ' + p[0], '#141517', '#ffffff'])], filas = 28;
+  const R = [...CALLE.map(l => [l[0], l[5], l[6]]), ...ESTADIO.map(l => [l[0], l[4], l[5]]), ...PUERTAS.map(p => [documentada(p[0]) ? 'Puerta ' + p[0] : 'Acceso', '#141517', '#ffffff'])], filas = 28;
   const rot = tex(2048, filas * 128, g => { R.forEach(([t, b, f], i) => { const x = (i % 2) * 1024, y = floor(i / 2) * 128; g.fillStyle = b; g.fillRect(x, y, 1024, 128); g.fillStyle = f; g.textAlign = 'center'; g.textBaseline = 'middle'; let s = 88; do { g.font = `600 ${s}px ${FONT}`; s -= 4; } while (g.measureText(t).width > 950); g.fillText(t, x + 512, y + 68); }); }, { clamp: true });
-  const num = tex(1024, 640, g => { g.fillStyle = '#fff'; g.font = '700 118px ' + FONT; g.textAlign = 'center'; g.textBaseline = 'middle'; PUERTAS.forEach((p, i) => g.fillText(String(p[0]), (i % 5) * 204.8 + 102, floor(i / 5) * 160 + 84)); }, { clamp: true });
+  const num = tex(1024, 640, g => { g.fillStyle = '#fff'; g.font = '700 118px ' + FONT; g.textAlign = 'center'; g.textBaseline = 'middle'; PUERTAS.forEach((p, i) => g.fillText(documentada(p[0]) ? String(p[0]) : p[0] === 24 ? '↓' : '', (i % 5) * 204.8 + 102, floor(i / 5) * 160 + 84)); }, { clamp: true });
   const uvR = (g, i) => { const u = g.attributes.uv; for (let k = 0; k < u.count; k++) u.setXY(k, ((i % 2) + u.getX(k)) / 2, 1 - (floor(i / 2) + 1 - u.getY(k)) / filas); return g; };
   // Frente: marco, escaparate con interior, puerta, rotulo y toldo. Local: +Z hacia la calle
   const frente = (i, x, z, a, w, h, kind, toldo, o = {}) => {

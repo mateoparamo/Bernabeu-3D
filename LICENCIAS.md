@@ -24,7 +24,9 @@ Licencia MIT, © autores de three.js. Se carga desde jsDelivr.
 
 ## Tipografía: Outfit
 
-SIL Open Font License 1.1. Se carga desde Google Fonts.
+Copyright 2021 The Outfit Project Authors. [SIL Open Font License 1.1](fuentes/OFL.txt).
+
+La fuente latina variable procede de `@fontsource-variable/outfit` 5.3.1. Se sirve localmente en `fuentes/outfit-latin.woff2`. Los contornos utilizados para el rótulo en `fuentes/rotulo.js` se extrajeron de Outfit 600.
 
 ## Marcas
 
