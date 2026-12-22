@@ -12,7 +12,8 @@ import { vueloLibre, album } from './camara.js';
 import { recorrido } from './recorrido.js';
 import { avance } from './pasillos.js';
 import { visor, reloj } from './visor.js';
-import { sky, solMadrid, minutosMadrid, reflejosUrbanos } from './atmosfera.js';
+import { sky, reflejosUrbanos } from './atmosfera.js';
+import { ahoraMadrid, diaSolar, textoHora } from './sol.js';
 import { city, fachadas, GU } from './entorno.js';
 import { sound } from './sonido.js';
 import { people, uTP } from './personas.js';
@@ -52,7 +53,7 @@ async function start(saved) {
   st0 = true; await say('Llega la gente', 66 + ph * 14); const [zone, ground, coche, fach, P] = await datos; ground.anisotropy = 4;
   await say('Levantando el barrio', 82); const C = city({ low, zone, ground, coche, fach }); scene.add(C.group);
   await say('Llenando el estadio', 90); const Q = new Multitud(P, { low, R }); C.poblar(Q); E.poblar(Q); Q.finReparto(); const SO = sound();
-  const near = zone.e.filter(e => hypot(...e[5]) < 520).map(e => { const P = e[0]; let a = 1e9, b = -1e9, c = 1e9, d = -1e9; for (const [x, z] of P) { a = min(a, x); b = max(b, x); c = min(c, z); d = max(d, z); } return [P, a, b, c, d]; }), inB = (x, z) => near.some(([P, a, b, c, d]) => { if (x < a || x > b || z < c || z > d) return false; let q = false; for (let i = 0, j = P.length - 1; i < P.length; j = i++) if (P[i][1] > z !== P[j][1] > z && x < (P[j][0] - P[i][0]) * (z - P[i][1]) / (P[j][1] - P[i][1]) + P[i][0]) q = !q; return q; });
+  const near = zone.e.filter(e => hypot(...e[5]) < 520).map(e => { const P = e[0]; let a = 1e9, b = -1e9, c = 1e9, d = -1e9; for (const [x, z] of P) { a = min(a, x); b = max(b, x); c = min(c, z); d = max(d, z); } return [P, a, b, c, d]; }), inB = (x, z) => C.obstaculos.some(([a,b,r]) => (x-a)**2 + (z-b)**2 < (r+.28)**2) || near.some(([P, a, b, c, d]) => { if (x < a || x > b || z < c || z > d) return false; let q = false; for (let i = 0, j = P.length - 1; i < P.length; j = i++) if (P[i][1] > z !== P[j][1] > z && x < (P[j][0] - P[i][0]) * (z - P[i][1]) / (P[j][1] - P[i][1]) + P[i][0]) q = !q; return q; });
   const M = new Partido(P, { SO, low, score: () => pinta() }); E.gear.add(M.group); M.onmsg = t => aviso(t, 2600); M.start();
   const Y = new Jugador(P, E, C, { inB, ST: C.ST, bares: C.bares }); scene.add(Y.group);
   await say('Encendiendo la luz', 96);
@@ -64,15 +65,19 @@ async function start(saved) {
   const inS = new THREE.Scene(), B = (c, w, h, d, x, y, z) => { const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), new THREE.MeshBasicMaterial({ color: c, side: THREE.DoubleSide })); m.position.set(x, y, z); inS.add(m); return m.material.color; };
   const eW = B('#fff', 20, 8, 16, 0, 1, 0), eO = B('#fff', 9, .1, 6.4, 0, 4.9, 0), eF = B('#fff', 14, .1, 11, 0, -2.9, 0), eL = [B('#fff', 12, .12, .7, 0, 4.7, 3.9), B('#fff', 12, .12, .7, 0, 4.7, -3.9), B('#fff', .7, .12, 7, 6.5, 4.7, 0), B('#fff', .7, .12, 7, -6.5, 4.7, 0)];
   let rtO, rtI, expo = [1, 1], wet = 0, dentro = false;
-  const st = { h: .535, roof: 1, pitch: 0, view: 'aerea', ...saved?.st }, tw = []; let dirtyLight = true, lastEnv = -9, estatica = 2;
+  const fechaInicial = ahoraMadrid().fecha.slice(0, 4) + '-03-20';
+  const st = { h: 1140 / 1439, fecha: fechaInicial, mojado: false, roof: 1, pitch: 0, view: 'aerea', ...saved?.st }, tw = []; let dirtyLight = true, lastEnv = -9, estatica = 2;
+  let dia = diaSolar(st.fecha), noche = 0;
+  const minuto = () => Math.round(st.h * (dia.duracion - 1));
   const K = (arr, t) => { let i = 0; while (i < arr.length - 2 && t > arr[i + 1][0]) i++; const [a, x] = arr[i], [b, y] = arr[i + 1], k = clamp((t - a) / (b - a)); return Array.isArray(x) ? x.map((v, j) => lerp(v, y[j], k)) : lerp(x, y, k); };
   const peopleMats = () => [...Q.mats, ...Y.mats], fijaEnv = () => { for (const m of peopleMats()) { m.envMap = dentro ? rtI.texture : null; } };
   function light() {
-    const dir = solMadrid(st.h);
+    const dir = new THREE.Vector3(...dia.posicion(st.h * (dia.duracion - 1)));
     const altitude = Math.asin(dir.y) * 180 / PI;
     // Curva de color por elevación solar, incluidos los dos crepúsculos.
     const h = K([[-18,1],[-12,.86],[-6,.73],[0,.62],[7,.48],[18,.34],[49,0]], altitude);
     const nt = smooth(.59,.82,h);
+    noche = smooth(.49,.72,h);
     const zen = K([[0,[.048,.21,.54]],[.44,[.06,.185,.44]],[.62,[.063,.127,.32]],[.73,[.022,.052,.17]],[.9,[.006,.012,.043]],[1,[.003,.006,.02]]],h);
     const hor = K([[0,[.72,.87,1.04]],[.4,[.70,.79,.94]],[.51,[.84,.68,.59]],[.62,[.77,.385,.26]],[.72,[.21,.154,.24]],[.86,[.057,.059,.102]],[1,[.032,.034,.064]]],h);
     const gl = K([[0,[.52,.47,.42]],[.4,[1,.69,.38]],[.54,[1.34,.66,.28]],[.64,[1,.34,.12]],[.74,[.18,.07,.06]],[.84,[0,0,0]]],h);
@@ -96,7 +101,7 @@ async function start(saved) {
     scene.fog.far = lerp(1640,1270,nt);
     const art = smooth(.36, .74, h), op = lerp(.42, 1, st.roof), dl = lerp(1, 0, nt) * op, fl = art * 13;
     { const m = zen.reduce((a, b) => a + b) / 3; eO.setRGB(...zen.map((v, i) => (lerp(v, m, .72) * 1.4 + lerp(hor[i], (hor[0] + hor[1] + hor[2]) / 3, .45) * 1.5) * dl * 1.7)); } eW.setRGB(...[.17, .19, .25].map((v, i) => v * (dl * (.45 + hor[i] * .3) + art * .62))); eF.setRGB(...[.16, .27, .09].map(v => v * (dl * .5 + art * 1.5))); for (const c of eL) c.setRGB(fl * 1, fl * .97, fl * .92);
-    E.flood.color.setRGB(1, .98, .94).multiplyScalar(lerp(.7, 7, art)); E.warm.color.set('#ffc27a').multiplyScalar(lerp(.12, 1.7, nt)); E.terrace.color.set('#c98a48').multiplyScalar(lerp(.12, .95, smooth(.5, .8, h))); E.glow.value = smooth(.5, .72, h); E.down.color.set('#ffe9c8').multiplyScalar(lerp(.6, 4.5, smooth(.5, .68, h))); E.gates.color.setScalar(lerp(.6, .8, smooth(.45, .7, h))); C.shop.emissiveIntensity = lerp(.12, 1.5, smooth(.5, .72, h)); C.busWin.emissiveIntensity = lerp(0, .8, smooth(.55, .72, h)); C.stallBulb.color.set('#fff0d0').multiplyScalar(lerp(.7, 7, smooth(.5, .68, h))); C.scarfM.emissiveIntensity = lerp(0, .5, smooth(.55, .72, h)); C.interior.value = lerp(.42, .95, smooth(.5, .72, h)); C.nums.color.setScalar(lerp(.8, 1.1, smooth(.45, .7, h))); C.cruz?.color.set('#19ff6a').multiplyScalar(lerp(.7, 2.2, smooth(.5, .72, h))); wet = smooth(.56, .74, h); GU.uWet.value = wet; for (const m of C.rotulos || []) m.emissiveIntensity = lerp(.08, .75, smooth(.5, .7, h));
+    E.flood.color.setRGB(1, .98, .94).multiplyScalar(lerp(.7, 7, art)); E.warm.color.set('#ffc27a').multiplyScalar(lerp(.12, 1.7, nt)); E.terrace.color.set('#c98a48').multiplyScalar(lerp(.12, .95, smooth(.5, .8, h))); E.glow.value = smooth(.5, .72, h); E.down.color.set('#ffe9c8').multiplyScalar(lerp(.6, 4.5, smooth(.5, .68, h))); E.gates.color.setScalar(lerp(.6, .8, smooth(.45, .7, h))); C.shop.emissiveIntensity = lerp(.12, 1.5, smooth(.5, .72, h)); C.busWin.emissiveIntensity = lerp(0, .8, smooth(.55, .72, h)); C.stallBulb.color.set('#fff0d0').multiplyScalar(lerp(.7, 7, smooth(.5, .68, h))); C.scarfM.emissiveIntensity = lerp(0, .5, smooth(.55, .72, h)); C.interior.value = lerp(.42, .95, smooth(.5, .72, h)); C.nums.color.setScalar(lerp(.8, 1.1, smooth(.45, .7, h))); C.cruz?.color.set('#19ff6a').multiplyScalar(lerp(.7, 2.2, smooth(.5, .72, h))); wet = +st.mojado; GU.uWet.value = wet; for (const m of C.rotulos || []) m.emissiveIntensity = lerp(.08, .75, smooth(.5, .7, h));
     for (const s of E.signs) s.emissiveIntensity = lerp(.18, .52, smooth(.55, .8, h)); for (const w of C.win) w.emissiveIntensity = lerp(0, 1.25, smooth(.52, .78, h)); C.bulb.color.set('#ffd9a0').multiplyScalar(lerp(.55, 5, smooth(.55, .7, h))); C.pool.opacity = smooth(.58, .82, h) * .26; scene.environmentIntensity = lerp(1, 2.1, nt); C.head.color.set('#fff6e4').multiplyScalar(lerp(.8, 5, smooth(.5, .7, h))); C.tail.color.set('#ff1c10').multiplyScalar(lerp(.35, 2.6, smooth(.5, .7, h)));
     E.vip.color.setScalar(lerp(.6, 1.15, art)); E.led.color.setScalar(lerp(.85, 1.5, art)); E.ads.color.setScalar(lerp(.8, 1.3, art)); E.video.color.setScalar(lerp(.95, 1.55, art));
     // Luz de los sprites: la misma que reciben los cuerpos 3D
@@ -377,12 +382,14 @@ async function start(saved) {
     vuelo.enfocar(c, V(0, 0, 0), 1);
     cercaT = 9;
   }
-  // Los cuatro lugares de la web del club. Los encuadres son virtuales.
+  // Cuatro lugares de la web del club y dos referencias de OpenStreetMap. Los encuadres son virtuales.
   const fachadasEstadio = {
     principal: [[-25, 16, 179], [19, 26, 104], 58],
     plaza: [[119, 26, -206], [49, 26, -98], 60],
     oeste: [[-124, 34, 158], [-48, 29, 86], 68],
-    este: [[-141, 38, -127], [-78, 26, -81], 75]
+    este: [[-141, 38, -127], [-78, 26, -81], 75],
+    bus: [[10, 1.63, 173], [16, 2.45, 168], 64],
+    torre: [[58, 42, 165], [184, 53, 264], 62]
   };
   for (const b of $$('[data-lugar]')) b.onclick = () => {
     modoCamara('libre');
@@ -499,11 +506,57 @@ async function start(saved) {
   const lab = () => { $('#techo').textContent = st.roofTo ? 'Cerrar cubierta' : 'Abrir cubierta'; $('#campo').textContent = st.pitchTo ? 'Devolver césped' : 'Guardar césped'; }; st.roofTo = st.roof > .5; st.pitchTo = st.pitch > .5; lab();
   const roofBy = (v, ms = 6500) => { st.roofTo = v; tween('roof', +v, ms); lab(); }, pitchBy = (v, ms = 13000) => { st.pitchTo = v; tween('pitch', +v, ms); lab(); };
   for (const b of $$('[data-v]')) b.onclick = () => { stop(); const v = b.dataset.v; go(VIEWS[v](), v === 'campo' ? 2200 : 2600); mark(v); };
-  $('#hora').value = st.h; const horaTxt = () => { const m = Math.round(minutosMadrid(st.h) / 5) * 5; reloj(`${Math.floor(m / 60)}:${String(m % 60).padStart(2, '0')}`, solMadrid(st.h).y < 0); }; horaTxt();
-  $('#hora').oninput = e => { stop(); for (let i = tw.length; i--;) if (tw[i].k === 'h') tw.splice(i, 1); st.h = +e.target.value; horaTxt(); dirty(); };
+  const hora = $('#hora'), fecha = $('#fecha');
+  function horaTxt() {
+    const m = minuto(), texto = textoHora(dia.civil(m));
+    reloj(texto, m < dia.salida || m >= dia.puesta);
+    $('#horaElegida').textContent = texto;
+  }
+  function calendario() {
+    fecha.value = st.fecha;
+    const fin = dia.duracion - 1;
+    hora.step = 1 / fin;
+    hora.value = st.h;
+    const marcas = [dia.salida, dia.transcurrido(14 * 60), dia.puesta, fin - 44];
+    $$('[data-h]').forEach((boton, i) => {
+      boton.dataset.h = marcas[i] / fin;
+      boton.querySelector('small').textContent = textoHora(dia.civil(marcas[i]));
+    });
+    hora.style.setProperty('--alba', (100 * dia.salida / fin) + '%');
+    hora.style.setProperty('--ocaso', (100 * dia.puesta / fin) + '%');
+    horaTxt();
+  }
+  function cambiarHora(h) {
+    stop();
+    for (let i = tw.length; i--;) if (tw[i].k === 'h') tw.splice(i, 1);
+    st.h = h;
+    hora.value = h;
+    horaTxt();
+    dirty();
+  }
+  function elegirFecha(valor, minutos, utc) {
+    st.fecha = valor;
+    dia = diaSolar(valor);
+    const m = utc == null ? dia.transcurrido(minutos) : dia.desdeUTC(utc);
+    cambiarHora(m / (dia.duracion - 1));
+    calendario();
+  }
+  fecha.onchange = () => {
+    if (!fecha.value || !fecha.validity.valid) { fecha.value = st.fecha; return; }
+    elegirFecha(fecha.value, dia.civil(minuto()));
+  };
+  $('#ahora').onclick = () => {
+    const hoy = ahoraMadrid();
+    elegirFecha(hoy.fecha, hoy.minutos, hoy.utc);
+  };
+  hora.oninput = () => cambiarHora(+hora.value);
+  $('#mojado').checked = st.mojado;
+  $('#mojado').onchange = e => { st.mojado = e.target.checked; dirty(); };
+  calendario();
+  const alOcaso = desfase => clamp((dia.puesta + desfase) / (dia.duracion - 1));
   $('#techo').onclick = () => { stop(); if (c.mode === 'pie' && Y.reg === 'calle') { mark('aerea'); go(VIEWS.aerea()); } roofBy(!st.roofTo); };
   $('#campo').onclick = () => { stop(); if (c.mode === 'libre') seguimiento(false); else if (!isIn(cam.position) || Y.reg === 'campo' || c.mode === 'juego') { mark(null); go({ ...seatView(2, 5, -38, -70), fov: port() ? 80 : 68 }); } pitchBy(!st.pitchTo); };
-  let seq = null; const steps = [[0, () => { mark('calle'); tween('h', .5, 900); roofBy(true, 900); pitchBy(false, 900); go(VIEWS.calle(), 1200); }], [1600, () => { tween('h', .74, 11000); }], [12000, () => { mark('aerea'); go({ mode: 'orbit', tg: V(0, 34, 0), d: port() ? 400 : 245, yaw: .75, pit: .5, fov: 42 }, 5200); roofBy(false, 8000); tween('h', .88, 7000); }], [21500, () => { mark(null); go({ ...seatView(2, 5, -38, -70), fov: port() ? 80 : 68 }, 1, true); pitchBy(true, 12500); }], [35500, () => { pitchBy(false, 12000); stop(); }]];
+  let seq = null; const steps = [[0, () => { mark('calle'); tween('h', alOcaso(-52), 900); roofBy(true, 900); pitchBy(false, 900); go(VIEWS.calle(), 1200); }], [1600, () => { tween('h', alOcaso(36), 11000); }], [12000, () => { mark('aerea'); go({ mode: 'orbit', tg: V(0, 34, 0), d: port() ? 400 : 245, yaw: .75, pit: .5, fov: 42 }, 5200); roofBy(false, 8000); tween('h', alOcaso(112), 7000); }], [21500, () => { mark(null); go({ ...seatView(2, 5, -38, -70), fov: port() ? 80 : 68 }, 1, true); pitchBy(true, 12500); }], [35500, () => { pitchBy(false, 12000); stop(); }]];
   function stop() { if (!seq) return; seq = null; $('#play').textContent = 'Ver caer la noche'; $('#play').setAttribute('aria-pressed', false); }
   $('#play').onclick = () => { if (seq) return stop(); wake(); seq = { t: 0, i: 0 }; $('#play').textContent = 'Parar'; $('#play').setAttribute('aria-pressed', true); };
 
@@ -622,7 +675,7 @@ async function start(saved) {
     }
     if (c.mode === 'orbit') aguja.style.transform = 'rotate(' + (c.yaw - PI / 2 - giro) + 'rad)';
     const inn = (c.mode === 'pie' && Y.reg !== 'calle' && !fly) || isIn(cam.position); if (inn !== dentro) { dentro = inn; cercaT = 9; } const envIn = c.mode === 'pie' ? Y.reg !== 'calle' && Y.p.z < 80 : inn; for (const m of Y.mats) m.envMap = envIn ? rtI.texture : null; for (const m of Q.mats) m.envMap = inn ? rtI.texture : null;
-    expN += ((inn ? expo[1] : expo[0]) - expN) * (fixed ? 1 : min(1, dt * 2.5)); R.toneMappingExposure = expN; bloom.strength = lerp(.08, inn ? .13 : .2, smooth(.45, .8, st.h));
+    expN += ((inn ? expo[1] : expo[0]) - expN) * (fixed ? 1 : min(1, dt * 2.5)); R.toneMappingExposure = expN; bloom.strength = lerp(.08, inn ? .13 : .2, noche);
     const cl = cam.position.y < 47 && !inn, tun = c.mode === 'pie' && Y.p.z < 96 && abs(Y.p.x - 30) < 9; E.inside.visible = (!cl || !!fly || tun) && (inn || st.roof > .001 || !!fly); for (const o of [...C.people, ...C.cars, ...C.trees]) o.visible = !inn; if (inn) Q.group.visible = true; if (E.blades) { E.blades.visible = inn && cam.position.y < 5 && st.pitch < .001; E.bladeCam.value.set(cam.position.x, cam.position.z); }
     // Partido y ambiente
     const campoOk = st.pitch < .01; M.group.visible = campoOk; if (campoOk && E.inside.visible) {
@@ -687,6 +740,6 @@ async function start(saved) {
       ui();
     }
   };
-  self.claude?.hot?.snapshot?.(() => ({ st: { h: st.h, roof: +st.roofTo, pitch: +st.pitchTo, view: st.view === 'aerea' ? 'aerea' : 'calle' } }));
+  self.claude?.hot?.snapshot?.(() => ({ st: { h: st.h, fecha: st.fecha, mojado: st.mojado, roof: +st.roofTo, pitch: +st.pitchTo, view: st.view === 'aerea' ? 'aerea' : 'calle' } }));
 }
 const h = self.claude?.hot; h?.ready ? h.ready(start) : start(h?.data ?? {});

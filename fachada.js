@@ -28,17 +28,46 @@ function relieve() {
 }
 
 export function piel(add, out, low, color) {
+  const alto = { value: 1024 };
   const acero = new THREE.MeshStandardMaterial({
-    color: '#e0e5ed', metalness: .94, roughness: .45, envMapIntensity: 1.21,
+    color: '#e0e5ed', metalness: .94, roughness: .425, envMapIntensity: 1.20,
     map: color, normalMap: relieve(), roughnessMap: roughTex(), vertexColors: true, side: THREE.DoubleSide
   });
   acero.onBeforeCompile = shader => {
     shader.uniforms.uFachada = out.glow;
+    shader.uniforms.uAlto = alto;
     shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', '#include <common>\nvarying vec3 vChapa;')
-      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvChapa=position;');
+      .replace('#include <common>', `
+        #include <common>
+        attribute vec4 aCierre;
+        uniform float uAlto;
+        varying vec3 vChapa;
+        varying float vRanura;`)
+      .replace('#include <begin_vertex>', `
+        #include <begin_vertex>
+        // Las ranuras subpíxel se integran en la chapa para evitar el muaré.
+        float paso = length(cameraPosition - position)*2./(uAlto*projectionMatrix[1][1]);
+        float filtro = smoothstep(.29,.83,paso);
+        transformed += filtro*aCierre.xyz;
+        vRanura = filtro*aCierre.w;
+        vChapa = transformed;`);
+    // El mapa de entorno está en el centro del campo, a 19 m. Para las
+    // direcciones próximas al horizonte, reproyectar el rayo reflejado hacia
+    // el primer anillo de fachadas. El cielo conserva su distancia infinita.
+    const ibl = THREE.ShaderChunk.envmap_physical_pars_fragment.replace(
+      'vec4 envMapColor = textureCubeUV( envMap, envMapRotation * reflectVec, roughness );', `
+        vec2 dir = normalize(reflectVec.xz + 1e-6);
+        float radio = mix(162., 226., abs(dir.y));
+        float a = dot(vChapa.xz, dir);
+        float tramo = sqrt(max(1., a*a + radio*radio - dot(vChapa.xz,vChapa.xz))) - a;
+        vec3 calle = vChapa - vec3(0.,19.,0.) + reflectVec*(tramo/max(.1,length(reflectVec.xz)));
+        float urbano = 1. - smoothstep(.18,.62,abs(reflectVec.y));
+        vec3 rayo = normalize(mix(reflectVec,normalize(calle),urbano));
+        vec4 envMapColor = textureCubeUV(envMap,envMapRotation*rayo,roughness);`
+    );
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', '#include <common>\nvarying vec3 vChapa; uniform float uFachada;')
+      .replace('#include <common>', '#include <common>\nvarying vec3 vChapa; varying float vRanura; uniform float uFachada;')
+      .replace('#include <envmap_physical_pars_fragment>', ibl)
       .replace('#include <map_fragment>', `
         #include <map_fragment>
         // Realce del pliegue y de la junta. El filtro por derivadas evita
@@ -53,11 +82,19 @@ export function piel(add, out, low, color) {
           (1.-smoothstep(.008,.14,huella.x));
         diffuseColor.rgb *= 1. + estria*.035 + escala*(canto*.10 - junta*.19);
       `)
+      .replace('#include <roughnessmap_fragment>', `
+        #include <roughnessmap_fragment>
+        // El cepillado difunde el brillo según el ángulo respecto a la lama.
+        vec3 mirada = normalize(cameraPosition - vChapa);
+        vec3 eje = normalize(vec3(vChapa.z,0.,-vChapa.x));
+        roughnessFactor += .058*abs(dot(eje,mirada)) + .07*vRanura;
+      `)
       .replace('#include <opaque_fragment>', `
         // El canto y la hendidura proyectan una sombra larga en la lama inferior.
         // Fundir hacia su valor medio cuando ocupa menos de un píxel.
         float sombra = mix(.91, .99 - .40 * pow(fc.y, 5.), escala);
         outgoingLight *= mix(1., sombra, 1.-smoothstep(46.,52.,vChapa.y));
+        outgoingLight = mix(outgoingLight,vec3(.045,.044,.042) + uFachada*vec3(.16,.12,.08),vRanura);
         // Compresión de los destellos especulares del acero a contraluz.
         float valor = max(max(outgoingLight.r,outgoingLight.g),outgoingLight.b);
         float exceso = max(valor-.78,0.);
@@ -84,7 +121,7 @@ export function piel(add, out, low, color) {
     distancia.push(distancia[i - 1] + Math.hypot(p[0] - anterior[0], p[2] - anterior[2]));
     anterior = p;
   }
-  const lamas = [];
+  const lamas = [], cierre = [];
   function bandas(superficie, filas, paneles, fondo) {
     for (let j = 0; j < filas; j++) {
       const fila = Math.floor(rnd(16)), inicio = Math.floor(rnd(16));
@@ -113,7 +150,10 @@ export function piel(add, out, low, color) {
       }
       const punto = (u, v, profundidad) => {
         const [t, ancho, caida] = puntos[Math.round(u * nu)];
-        return superficie(t, (j + v * ancho) / filas, v * caida + profundidad * fondo);
+        const p = superficie(t, (j + v * ancho) / filas, v * caida + profundidad * fondo);
+        const q = superficie(t, (j + v) / filas, profundidad * fondo);
+        cierre.push(q[0] - p[0], q[1] - p[1], q[2] - p[2], 1 - ancho);
+        return p;
       };
       // Una leve convexidad da continuidad al reflejo entre ambas aristas.
       lamas.push({ nu, nv: low ? 1 : 3,
@@ -131,7 +171,14 @@ export function piel(add, out, low, color) {
   bandas(lower, 24, 128, .26);
   bandas(upper, 8, 128, .18);
   bandas(roof, 23, 112, .18);
-  add(grids(lamas), acero);
+  const malla = grids(lamas);
+  malla.setAttribute('aCierre', new THREE.Float32BufferAttribute(cierre, 4));
+  const pantalla = new THREE.Vector2();
+  const envolvente = add(malla, acero);
+  envolvente.name = 'Lamas de acero';
+  envolvente.onBeforeRender = renderer => {
+    alto.value = renderer.getDrawingBufferSize(pantalla).y;
+  };
 
   // Perfiles tras las juntas. Se reparten por distancia a lo largo de las
   // mismas chapas, de manera que la estructura conserva profundidad al girar.

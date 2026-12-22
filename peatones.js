@@ -169,7 +169,40 @@ export function crowd({ low, shops, stalls, lamps, trees, benches, bins }, Q) {
     all.push(p);
   }
   const moving = all.filter(p => p.path), waiting = all.filter(p => p.fan);
-  const visitor = { x: 0, z: 0, radius: .49 };
+  const visitor = { x: 0, z: 0, radius: .50 };
+  let vx = 0, vz = 0, following = false;
+  // El peatón cede paso antes del contacto. Se estima la distancia de
+  // cruce a velocidad relativa y se conserva el lado elegido al rebasar.
+  function yieldToVisitor(p, dt) {
+    const dx = p.x-visitor.x, dz = p.z-visitor.z;
+    if (dx*dx + dz*dz > 25) return;
+    const ux = (p.speed || 0)*(p.nx || 0)-vx, uz = (p.speed || 0)*(p.nz || 0)-vz;
+    const v2 = ux*ux + uz*uz;
+    if (v2 < .04) return;
+    const t = -(dx*ux + dz*uz)/v2;
+    if (t <= 0 || t > .83) return;
+    const v = Math.sqrt(v2), side = (dx*uz-dz*ux)/v;
+    const space = 1.20 - abs(side);
+    if (space <= 0) return;
+    const step = Math.min(1.82*dt, space*dt*4.8)*(side < 0 ? -1 : 1);
+    p.x += uz/v*step;
+    p.z -= ux/v*step;
+  }
+  function separate(p) {
+    const dx = p.x-visitor.x, dz = p.z-visitor.z, r2 = dx*dx+dz*dz;
+    if (r2 >= .77*.77) return;
+    const r = Math.sqrt(r2);
+    if (r < .0001) { p.x += .77; return; }
+    p.x += dx*(.77/r-1);
+    p.z += dz*(.77/r-1);
+  }
+  // Mantener el espacio cedido mientras el visitante corre junto al
+  // peatón. Volver de inmediato al eje de la acera provocaría empujones.
+  function returnRate(p,ease) {
+    if (!following || vx*vx+vz*vz < 1.5) return ease;
+    const d2=(p.x-visitor.x)**2+(p.z-visitor.z)**2;
+    return ease*(.16+.84*smooth(8,28,d2));
+  }
   let waving = null;
   function finishWave(p) {
     if (!p.wave) return;
@@ -235,14 +268,21 @@ export function crowd({ low, shops, stalls, lamps, trees, benches, bins }, Q) {
     waveFrame(p, start);
     return p;
   }
-  function step(dt, me) {
+  function step(dt, me, eye) {
     grid.clear();
     for (const f of fixtures) grid.add(f);
     if (me) {
+      const dx = me.x-visitor.x, dz = me.z-visitor.z;
+      if (following && dt > 0 && dx*dx + dz*dz < 100*dt*dt) {
+        const k = 1-Math.exp(-14*dt);
+        vx += k*(dx/dt-vx);
+        vz += k*(dz/dt-vz);
+      } else vx = vz = 0;
       visitor.x = me.x;
       visitor.z = me.z;
       grid.add(visitor);
     }
+    following = !!me;
     const ease = 1 - Math.exp(-4.3 * dt);
     if (waving) {
       const p = waving;
@@ -254,6 +294,7 @@ export function crowd({ low, shops, stalls, lamps, trees, benches, bins }, Q) {
         turn(p, atan2(p.x - me.x, p.z - me.z), dt ? ease : 1);
         if (p.path) {
           grid.avoid(p);
+          separate(p);
           grid.add(p);
         }
       }
@@ -281,17 +322,20 @@ export function crowd({ low, shops, stalls, lamps, trees, benches, bins }, Q) {
       }
     }
     for (const p of waiting) {
-      p.x += (p.x0 - p.x) * ease;
-      p.z += (p.z0 - p.z) * ease;
+      const back = returnRate(p,ease);
+      p.x += (p.x0 - p.x) * back;
+      p.z += (p.z0 - p.z) * back;
       if (p.talk && ((p.talk -= dt) <= 0 || !me || (p.x - me.x) ** 2 + (p.z - me.z) ** 2 > 13)) {
         p.talk = 0;
         p.clip = p.clip0;
       }
       const heading = p.talk ? atan2(p.x - me.x, p.z - me.z) : p.heading ?? p.ry0;
       if (!p.wave) turn(p, heading, ease);
+      if (me) yieldToVisitor(p, dt);
       if (me && (p.x - me.x) ** 2 + (p.z - me.z) ** 2 < 2) {
         p.nx = p.nz = 0;
         grid.avoid(p);
+        separate(p);
       }
       grid.add(p);
     }
@@ -303,8 +347,10 @@ export function crowd({ low, shops, stalls, lamps, trees, benches, bins }, Q) {
       // Arrastre lateral: después de ceder el paso se vuelve a la trayectoria
       // con suavidad, sin cruzar de golpe al otro lado de un obstáculo.
       const idealX = p.x, idealZ = p.z;
-      p.x += (p.offsetX || 0) * (1 - ease);
-      p.z += (p.offsetZ || 0) * (1 - ease);
+      const back = returnRate(p,ease);
+      p.x += (p.offsetX || 0) * (1 - back);
+      p.z += (p.offsetZ || 0) * (1 - back);
+      if (me) yieldToVisitor(p, dt);
       grid.avoid(p);
       const dx = p.x - x, dz = p.z - z, distance = hypot(dx, dz);
       if (dt > 0 && distance > .0001) {
@@ -313,9 +359,31 @@ export function crowd({ low, shops, stalls, lamps, trees, benches, bins }, Q) {
         p.z = z + dz * k;
         turn(p, atan2(-dx, -dz), Math.min(1, dt * 10));
       }
+      if (me) separate(p);
+      // Ajustar la fase al avance real al frenar o sortear obstáculos.
+      // El desfase de identidad permanece fijo durante todo el recorrido.
+      if (dt > 0) {
+        const [, count, fps] = Q.looks[p.look][0].b.rows[p.clip];
+        const avance = clamp(hypot(p.x-x,p.z-z)/p.speed,0,dt*1.52);
+        p.desfase = ((p.desfase || 0)+(avance-dt)*fps*p.rate+count)%count;
+      }
       p.offsetX = p.x - idealX;
       p.offsetZ = p.z - idealZ;
       grid.add(p);
+    }
+    // La cámara al hombro puede pasar por detrás de un grupo o por un
+    // cuerpo al girar. Despejar solo el segmento entre lente y visitante.
+    // La histéresis evita destellos al rozar el límite.
+    if (eye) {
+      const ax = me ? me.x-eye.x : 0, az = me ? me.z-eye.z : 0;
+      const len = ax*ax + az*az;
+      for (const p of all) {
+        const dx = p.x-eye.x, dz = p.z-eye.z;
+        const r = p.oculto ? .48 : .39;
+        const t = len > .04 && len < 25 ? clamp((dx*ax+dz*az)/len) : 0;
+        const y = eye.y+(1.34-eye.y)*t;
+        p.oculto = y < 1.98*p.s && (dx-t*ax)**2 + (dz-t*az)**2 < r*r;
+      }
     }
   }
   return { all, step, greet, finishWave };
@@ -364,43 +432,66 @@ export function grounding(max, Q) {
     g.fillStyle = q;
     g.fillRect(0, 0, 64, 64);
   }, { clamp: true });
-  const mat = new THREE.MeshBasicMaterial({ map, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1 });
-  const mesh = new THREE.InstancedMesh(new THREE.PlaneGeometry(1, 1).rotateX(-PI / 2), mat, max * 3);
+  const mat = new THREE.MeshBasicMaterial({ map, transparent: true, vertexColors: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1 });
+  const plane = new THREE.PlaneGeometry(1, 1).rotateX(-PI/2);
+  const colors = new THREE.InstancedBufferAttribute(new Float32Array(max*5*4).fill(1),4);
+  colors.setUsage(THREE.DynamicDrawUsage);
+  plane.setAttribute('color', colors);
+  const mesh = new THREE.InstancedMesh(plane, mat, max * 5);
+  mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
   mesh.frustumCulled = false;
   mesh.renderOrder = 1;
   mesh.count = 0;
   const matrix = new THREE.Matrix4(), scale = new THREE.Vector3();
   const feet = Array.from({ length: 4 }, () => new Float32Array(3));
-  function shadow(x, z, angle, width, length) {
+  function shadow(x, z, angle, width, length, opacity) {
     matrix.makeRotationY(angle).scale(scale.set(width, 1, length)).setPosition(x, .006, z);
+    colors.setW(mesh.count,opacity);
     mesh.setMatrixAt(mesh.count++, matrix);
+    colors.updateRanges[0].count = mesh.count*4;
+    mesh.instanceMatrix.updateRanges[0].count = mesh.count*16;
   }
   function place(p) {
-    const k = p.s * (1 - smooth(65, 85, Math.sqrt(p.d)));
-    shadow(p.x, p.z, p.ry, k * 1.05, k * .86);
     p.y = 0;
+    if (p.oculto) return;
+    if (!mesh.count) {
+      colors.needsUpdate = true;
+      // Solo subir a la GPU las instancias activas de la explanada.
+      for (const a of [colors,mesh.instanceMatrix]) {
+        a.clearUpdateRanges();
+        a.addUpdateRange(0,0);
+      }
+    }
+    const far = 1 - smooth(65, 85, Math.sqrt(p.d));
+    shadow(p.x, p.z, p.ry, p.s * 1.10, p.s * .93, far*.59);
     if (p.d >= 18 * 18 || p.pose < 4) return;
     const A = Q.looks[p.look][0], { rows, tex } = A.b;
     const [start, count, fps] = rows[p.clip];
-    const f = (uTP.value * fps * p.rate + p.ph) % count;
+    const f = (uTP.value * fps * p.rate + p.ph + (p.wave ? 0 : p.desfase || 0)) % count;
     const a = start + floor(f), b = start + (floor(f) + 1) % count;
     const sole = supports(A);
     let at = 0, minY = Infinity;
     for (const foot of sole) for (const point of foot) {
       const v = feet[at++];
-      project(tex.image.data, a, b, f % 1, point, v);
+      project(tex.image.data, a, b, p.d < Q.dist[0]**2 ? f % 1 : 0, point, v);
       minY = Math.min(minY, v[1]);
     }
     const fade = 1 - smooth(12, 18, Math.sqrt(p.d));
     p.y = clamp(-minY, -.06, .06) * p.s * fade;
     const c = cos(p.ry), s = sin(p.ry);
+    const forma = Math.sin((p.ph0 ?? p.ph)*12.31);
+    const sx = p.s*(1+.077*forma), sz = p.s*(1+.066*forma);
     for (let i = 0; i < 4; i += 2) {
       const heel = feet[i], toe = feet[i + 1];
-      const contact = 1 - smooth(.025, .16, Math.min(heel[1], toe[1]) - minY);
-      if (contact === 0) continue;
-      const x = (heel[0] + toe[0]) * p.s * .5, z = (heel[2] + toe[2]) * p.s * .5;
       const angle = p.ry + atan2(heel[0] - toe[0], heel[2] - toe[2]);
-      shadow(p.x + x * c + z * s, p.z + z * c - x * s, angle, .24 * fade * contact, .49 * p.s);
+      // Cuando despega el talón, la sombra queda bajo la punta y se
+      // difumina con la altura en vez de encoger todo el zapato a la vez.
+      for (let j=i;j<i+2;j++) {
+        const q=feet[j], lift=smooth(.008,.144,q[1]-minY);
+        if (lift>=1) continue;
+        const x=q[0]*sx, z=q[2]*sz, width=(.225+.19*lift)*p.s;
+        shadow(p.x+x*c+z*s,p.z+z*c-x*s,angle,width,width*1.35,fade*(1-lift));
+      }
     }
   }
   return { mesh, place };

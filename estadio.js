@@ -176,6 +176,24 @@ export function stadium({ low }) {
   escaleras(TIERS, inside, inMat({ map: mapaHormigon, roughness: .88 }));
   const seatG = butaca();
   const seatM = inMat({ vertexColors: true, roughness: .45, envMapIntensity: .95, side: D });
+  // Reflejo de las líneas de proyectores en el plástico moldeado. Toma la
+  // potencia de las propias luminarias y conserva la oclusión de cada fila.
+  seatM.onBeforeCompile = shader => {
+    shader.uniforms.uFocosGrada = { value: out.flood.color };
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', '#include <common>\nuniform vec3 uFocosGrada;')
+      .replace('#include <opaque_fragment>', `
+        vec3 ojo = normalize(vViewPosition);
+        vec3 asiento = cameraPosition - (vec4(vViewPosition,0.) * viewMatrix).xyz;
+        vec3 rayo = (vec4(reflect(-ojo,normal),0.) * viewMatrix).xyz;
+        vec2 punto = asiento.xz + rayo.xz * (45.8-asiento.y) / max(.06,rayo.y);
+        vec2 borde = abs(punto) - vec2(55.25,37.4);
+        float barra = 1. - smoothstep(0., 10., abs(max(borde.x,borde.y)));
+        float luz = barra * smoothstep(.01,.24,rayo.y);
+        outgoingLight += uFocosGrada * luz * (.009 + .027 * diffuseColor.b);
+        #include <opaque_fragment>
+      `);
+  };
   const blue = new THREE.Color('#174790'), mm = new THREE.Matrix4(), sect = Array.from({ length: 8 }, () => []), ppl = Array.from({ length: 8 }, () => []);
   const step = low ? .62 : .52; out.seatStep = step; let total = 0; out.seats = [];
   TIERS.forEach((t, i) => { for (let k = 0; k < t.n; k++) { const y = t.y + k * t.r, ao = shade(i, k); let n = 0;
@@ -254,14 +272,61 @@ export function stadium({ low }) {
     }
     Q.end();
   };
-  // Palcos, bandas LED y barandillas
-  const box1 = tex(1024, 64, (g, w, h) => { g.fillStyle = '#1b1510'; g.fillRect(0, 0, w, h); for (let i = 0; i < 32; i++) { const v = rnd(.55, 1); g.fillStyle = `rgb(${255 * v},${200 * v},${130 * v})`; g.fillRect(i * 32 + 2, 6, 28, 46); g.fillStyle = 'rgba(30,20,14,.75)'; for (let k = 0; k < 4; k++) if (rnd() < .7) { const x = i * 32 + 4 + k * 7; g.fillRect(x, 30, 5, 22); g.beginPath(); g.arc(x + 2.5, 27, 2.6, 0, 7); g.fill(); } } });
-  const vip = out.vip = cristaleras(box1, out.door);
-  add(grids([[15.1, 8.95, 10.3], [26.2, 19.82, 21.7], [35.3, 31.74, 33.7]].map(([d, a, b]) => ({ nu: NL, nv: 1, f: (u, v) => G.ringAt(Math.round(u * NL), d, lerp(a, b, v)), uv: (u, v) => [u * 7, v] }))), vip, inside, false);
-  const ledT = tex(2048, 64, (g, w, h) => { g.fillStyle = '#0b1f86'; g.fillRect(0, 0, w, h); g.fillStyle = '#fff'; g.font = '600 44px ' + FONT; g.textBaseline = 'middle'; for (const [x, s] of [[30, 'BERNABÉU'], [540, 'MADRID'], [1050, 'BERNABÉU'], [1560, 'MADRID']]) { g.fillText(s, x, h / 2 + 3); } g.fillStyle = '#6fa0ff'; for (let i = 0; i < 4; i++) g.fillRect(400 + i * 510, 28, 80, 8); });
+  // Palcos, bandas LED y barandillas. Las coordenadas de la imagen siguen
+  // la longitud de arco para mantener el tamaño del texto en las esquinas.
+  function uvAnillo(d, repeticiones) {
+    const distancias = [0];
+    for (let i = 0; i < NL; i++) {
+      const a = G.ringAt(i, d, 0), b = G.ringAt(i + 1, d, 0);
+      distancias.push(distancias[i] + Math.hypot(a[0] - b[0], a[2] - b[2]));
+    }
+    return (u, v) => [distancias[Math.round(u * NL)] * repeticiones / distancias[NL], v];
+  }
+  const vip = out.vip = cristaleras(out.door);
+  const palcos = [[15.1, 8.95, 10.3], [26.2, 19.82, 21.7], [35.3, 31.74, 33.7]];
+  add(grids(palcos.map(([d, a, b]) => ({
+    nu: NL, nv: 1, f: (u, v) => G.ringAt(Math.round(u * NL), d, lerp(a, b, v)),
+    uv: uvAnillo(d, Math.round(5 + d * .1))
+  }))), vip, inside, false);
+  const ledT = tex(2048, 64, (g, w, h) => {
+    const azul = g.createLinearGradient(0, 0, 0, h);
+    azul.addColorStop(0, '#123dad');
+    azul.addColorStop(1, '#061557');
+    g.fillStyle = azul; g.fillRect(0, 0, w, h);
+    g.font = '700 43px ' + FONT; g.textAlign = 'center'; g.textBaseline = 'middle';
+    for (let i = 0; i < 4; i++) {
+      const x = i * 512;
+      g.fillStyle = '#f9fbff';
+      g.fillText(i % 2 ? 'MADRID' : 'BERNABÉU', x + 183, 34);
+      for (let j = 0; j < 5; j++) {
+        g.fillStyle = ['#224ba2', '#306bdb', '#5a98ff', '#88bdff', '#c4e0ff'][j];
+        const a = x + 384 + j * 17;
+        g.beginPath(); g.moveTo(a, 49); g.lineTo(a + 24, 15);
+        g.lineTo(a + 34, 15); g.lineTo(a + 10, 49); g.fill();
+      }
+    }
+    g.fillStyle = '#01042d80';
+    for (let i = 0; i < 32; i++) g.fillRect(i * 64, 0, 1, h);
+  });
   const led = out.led = new THREE.MeshBasicMaterial({ map: ledT, side: D });
-  const fas = is => grids(is.map(i => ({ nu: NL, nv: 1, f: (u, v) => G.ringAt(Math.round(u * NL), TIERS[i].d - .3, TIERS[i].y - .8 + v * 1.2), uv: (u, v) => [u * 9, v] })));
-  add(fas([1]), led, inside, false); add(fas([2, 3]), inMat({ color: '#d9dcdf', roughness: .6, side: D }), inside);
+  const fas = is => grids(is.map(i => ({
+    nu: NL, nv: 1,
+    f: (u, v) => G.ringAt(Math.round(u * NL), TIERS[i].d - .3, TIERS[i].y - .8 + v * 1.2),
+    uv: uvAnillo(TIERS[i].d - .3, 11)
+  })));
+  add(fas([1]), led, inside, false);
+  const frente = tex(256, 64, (g, w, h) => {
+    const aluminio = g.createLinearGradient(0, 0, 0, h);
+    aluminio.addColorStop(0, '#dfe2e6');
+    aluminio.addColorStop(.09, '#ffffff');
+    aluminio.addColorStop(.77, '#b8c2ce');
+    aluminio.addColorStop(.93, '#818899');
+    aluminio.addColorStop(1, '#474e59');
+    g.fillStyle = aluminio; g.fillRect(0, 0, w, h);
+    g.fillStyle = '#5f6676'; g.fillRect(0, 0, 2, h);
+  });
+  frente.repeat.x = 11;
+  add(fas([2, 3]), inMat({ map: frente, metalness: .34, roughness: .47, side: D }), inside);
   const postes = [];
   for (const t of TIERS) {
     const y = t.y + (t.d ? .4 : .85);
@@ -295,14 +360,19 @@ export function stadium({ low }) {
 
   // ---- Campo, repartido en seis bandejas que se guardan bajo el lateral oeste
   const grass = cesped(low);
-  const turf = out.turf = inMat({ map: grass, color: '#f1f3ea', roughness: .84, envMapIntensity: 1 });
-  turf.onBeforeCompile = s => { s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vLp;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvLp=position;');
+  const campoMontado = { value: 1 };
+  const turf = out.turf = inMat({ map: grass, color: '#dceadf', roughness: .84, envMapIntensity: 1 });
+  turf.onBeforeCompile = s => {
+    s.uniforms.uFocosCampo = { value: out.flood.color };
+    s.uniforms.uCampoMontado = campoMontado;
+    s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vLp;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvLp=position;');
     s.fragmentShader = s.fragmentShader.replace('#include <common>', `#include <common>
-      varying vec3 vLp; float h2(vec2 p){p=fract(p*vec2(123.34,456.21));p+=dot(p,p+45.32);return fract(p.x*p.y);}
+      varying vec3 vLp; uniform vec3 uFocosCampo; uniform float uCampoMontado;
+      float h2(vec2 p){p=fract(p*vec2(123.34,456.21));p+=dot(p,p+45.32);return fract(p.x*p.y);}
       float n2(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);return mix(mix(h2(i),h2(i+vec2(1,0)),f.x),mix(h2(i+vec2(0,1)),h2(i+1.),f.x),f.y);}`)
       .replace('#include <map_fragment>', `#include <map_fragment>
       vec2 p = vLp.xz;
-      float detalle = 1. - smoothstep(7., 35., length(vViewPosition));
+      float detalle = 1. - smoothstep(.009, .055, length(fwidth(p)));
       float grano = n2(p * vec2(38., 90.))*.6 + n2(p * vec2(120., 60.))*.4;
       float tono = n2(p * .31) * .64 + n2(p * vec2(2.4, .45)) * .36 - .5;
       // El brillo del corte depende del lado desde el que se mira.
@@ -311,7 +381,20 @@ export function stadium({ low }) {
       float franja = (1. - mod(floor(corte), 2.) * 2.) * (1.-step(52.5,abs(p.x))) * (1.-step(34.,abs(p.y)));
       float verde = smoothstep(.015,.09, diffuseColor.g - diffuseColor.r);
       diffuseColor.rgb *= 1. + verde * (franja * (.18 * lado - .15) + tono * vec3(.54,.32,.38));
-      diffuseColor.rgb *= 1. + detalle * .8 * (grano - .5);`); };
+      diffuseColor.rgb *= 1. + detalle * .8 * (grano - .5);
+      // Menor irradiancia en los extremos del haz y el perímetro. La
+      // penumbra del bastidor de la red sigue la posición de cada portería.
+      vec2 q = abs(p);
+      float art = smoothstep(.7, 7., uFocosCampo.r);
+      vec2 limite = smoothstep(vec2(31.,18.),vec2(57.,39.),q);
+      float exterior = max(limite.x,limite.y);
+      float anillo = max(smoothstep(52.,57.,q.x),smoothstep(33.,39.,q.y));
+      diffuseColor.rgb *= 1. + art * (.053 - .15*exterior) - .18*anillo;
+      float marco = length(vec2(q.x-clamp(q.x,52.44,54.72),q.y-3.72));
+      float red = length(vec2(q.x-54.72,max(q.y-3.72,0.)));
+      diffuseColor.rgb *= 1. - .34*uCampoMontado*(1.-smoothstep(.01,.28,min(marco,red)));
+      float zocalo = min(57.8-q.x,39.6+p.y);
+      diffuseColor.rgb += vec3(.001,.003,.022) * art * uCampoMontado * (1.-smoothstep(.8,3.8,zocalo));`); };
   const side = inMat({ color: '#8b8f93', roughness: .6, metalness: .4 }); out.trays = [];
   const n = 6, wz = 76.5 / n;
   for (let k = 0; k < n; k++) { const g = new THREE.Group(), z0 = -38.25 + (n - 1 - k) * wz; // la 0 es la mas cercana a la Castellana
@@ -320,7 +403,9 @@ export function stadium({ low }) {
     const a = add(top, turf, g, false); a.position.y = .02; const b = add(merge([box(113.5, .9, wz - .02, 0, -.46, z0 + wz / 2), ...[-1, 1].map(s => box(113.4, .5, .3, 0, -1.1, z0 + wz / 2 + s * 4))]), side, g, true); inside.add(g); out.trays.push(g); }
   out.setPitch = p => { // p: 0 colocado, 1 guardado. Cada bandeja avanza hasta el foso y baja a su nivel
     out.trays.forEach((g, k) => { const a = k / 7.2, u = clamp((p - a) / (1.9 / 7.2)), mv = G.smooth(0, .5, u), dn = G.smooth(.45, 1, u); g.position.z = k * wz * mv; g.position.y = -(29 - k * 4.4) * dn - .35 * G.smooth(0, .08, u) * (1 - dn); });
-    out.gear.visible = p < .001; out.blades && (out.blades.visible = out.blades.visible && p < .001); };
+    out.gear.visible = p < .001;
+    campoMontado.value = out.gear.visible ? 1 : 0;
+    out.blades && (out.blades.visible = out.blades.visible && p < .001); };
   // Losa bajo el cesped, con el foso abierto
   const slabT = tex(512, 512, (g, w, h) => { g.fillStyle = '#8d8c88'; g.fillRect(0, 0, w, h); G.speckle(g, w, h, 20000, .14); g.strokeStyle = 'rgba(40,40,40,.35)'; g.lineWidth = 2; for (let i = 0; i < 4; i++) { g.strokeRect(i * 128, 0, 128, 512); g.strokeRect(0, i * 128, 512, 128); } }); slabT.repeat.set(10, 6);
   const slab = inMat({ map: slabT, roughness: .8 }), zp = 38.25 - wz;
@@ -330,9 +415,27 @@ export function stadium({ low }) {
   const pl = []; for (let l = 0; l < 6; l++) for (let i = 0; i < 18; i++) pl.push(box(4, .18, .1, -52 + i * 6.1, -3.4 - l * 4.9, zp + .05)); add(merge(pl), out.pitLight = new THREE.MeshBasicMaterial({ color: '#dff0ff' }), inside, false);
   // Banda perimetral, vallas, banquillos
   const bn = new THREE.Shape(); const rr = (p, w, h, r) => { p.moveTo(-w + r, -h); p.lineTo(w - r, -h); p.absarc(w - r, -h + r, r, -PI / 2, 0); p.lineTo(w, h - r); p.absarc(w - r, h - r, r, 0, PI / 2); p.lineTo(-w + r, h); p.absarc(-w + r, h - r, r, PI / 2, PI); p.lineTo(-w, -h + r); p.absarc(-w + r, -h + r, r, PI, PI * 1.5); }; rr(bn, 60.6, 42.6, 7); const ho = new THREE.Path(); rr(ho, 56.75, 38.25, .01); bn.holes.push(ho);
-  add(new THREE.ShapeGeometry(bn, 12).rotateX(-PI / 2), inMat({ color: '#2c5226', roughness: .95 }), inside, false);
+  const perimetro = inMat({ color: '#2c5226', roughness: .95 });
+  perimetro.onBeforeCompile = shader => {
+    shader.uniforms.uFocosLinea = { value: out.flood.color };
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', '#include <common>\nuniform vec3 uFocosLinea;')
+      .replace('#include <opaque_fragment>', `
+        vec3 suelo = cameraPosition - (vec4(vViewPosition,0.) * viewMatrix).xyz;
+        // Distancia a cada tramo real de valla publicitaria.
+        vec2 lateral = vec2(abs(suelo.x) - 57.8, max(abs(suelo.z) - 33.,0.));
+        vec2 fondo = vec2(max(abs(suelo.x) - 51.,0.), suelo.z + 39.6);
+        float canto = min(length(lateral), length(fondo));
+        float luzLed = smoothstep(.7,7.,uFocosLinea.r);
+        outgoingLight *= .45 + .55*smoothstep(0., .72, canto);
+        float frente = max(step(abs(suelo.x),57.8)*step(abs(suelo.z),33.),step(-39.6,suelo.z)*step(abs(suelo.x),51.));
+        outgoingLight += vec3(.004,.012,.042)*frente*luzLed*(1.-smoothstep(.1,2.4,canto));
+        #include <opaque_fragment>
+      `);
+  };
+  add(new THREE.ShapeGeometry(bn, 12).rotateX(-PI / 2), perimetro, inside, false);
   const gear = out.gear = new THREE.Group(); inside.add(gear);
-  const sombras = sombrasDePartido(gear);
+  const sombras = sombrasDePartido(gear, out.flood);
   out.partido = partido => { partidoActivo = partido; sombras(partido); };
   const adT = ledT.clone(); adT.repeat.set(1, 1); const ad = out.ads = new THREE.MeshBasicMaterial({ map: adT, side: D }), pn = (x0, z0, x1, z1, y0, h, r) => ({ nu: 1, nv: 1, f: (u, v) => [lerp(x0, x1, u), y0 + v * h, lerp(z0, z1, u)], uv: (u, v) => [u * r, v] });
   add(grids([pn(57.8, -33, 57.8, 33, .05, 1, 2), pn(-57.8, 33, -57.8, -33, .05, 1, 2), pn(-51, -39.6, 51, -39.6, .05, 1, 3)]), ad, inside, false);

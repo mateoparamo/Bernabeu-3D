@@ -1,7 +1,7 @@
 // Detalle urbano. Cada generador usa su propia secuencia para mantener estable el
 // reparto de personas, tráfico y árboles al modificar el decorado.
 import * as THREE from 'three';
-import { tex, merge, grids } from './geo.js';
+import { tex, merge } from './geo.js';
 
 // Una misma altura para la fachada, el tejado y el reflejo en el acero.
 export const alturaEdificio = e => e[6].height ?? 4.2 + (e[2] - 1) * 3.05;
@@ -10,22 +10,71 @@ function random(seed) {
   return () => (seed = seed * 16807 % 2147483647) / 2147483647;
 }
 
-// Cada paño es un cuadrilátero de grids. El identificador de edificio varía el
-// acabado sin dividir el lote por materiales ni alterar la huella de los patios.
+// En la primera fila, cada vano tiene jambas, dintel y alféizar. El marco queda
+// retranqueado respecto a la fábrica. El atlas se aplica de forma continua
+// sobre las caras del hueco. En la distancia solo se envía un cuadrilátero.
 export function walls(segments) {
-  const g = grids(segments);
-  const blocks = new Float32Array(segments.length * 4 * 3);
-  const paint = new Float32Array(blocks.length).fill(-1), color = new THREE.Color();
-  segments.forEach(({ id, height, tower, colour }, i) => {
+  const pos = [], uv = [], idx = [], blocks = [], paint = [], color = new THREE.Color();
+  for (const wall of segments) {
+    const { id, height, tower, colour, detail } = wall;
     if (colour) color.set(colour);
-    for (let j = 0; j < 4; j++) {
-      const start = (i * 4 + j) * 3;
-      blocks.set([id, height, tower], start);
-      if (colour) color.toArray(paint, start);
+    else color.setRGB(-1, -1, -1);
+    const vertex = (u, t, depth = 0, shade = 1) => {
+      const v = pos.length / 3, p = wall.f(u, t);
+      if (depth) {
+        p[0] -= detail.nx * depth;
+        p[2] -= detail.nz * depth;
+      }
+      pos.push(...p);
+      uv.push(...wall.uv(u, t));
+      blocks.push(id, height, tower);
+      paint.push(color.r, color.g, color.b, shade);
+      return v;
+    };
+    const quad = (a, b, c, d) => idx.push(a, b, c, a, c, d);
+    if (!detail) {
+      quad(vertex(0, 0), vertex(1, 0), vertex(1, 1), vertex(0, 1));
+      continue;
     }
-  });
-  g.setAttribute('aBlock', new THREE.BufferAttribute(blocks, 3));
-  g.setAttribute('aPaint', new THREE.BufferAttribute(paint, 3));
+    const { n, floors, first, k } = detail;
+    for (let col = 0; col < n; col++) {
+      const tall = k === 2 || (first + col) % 2 === 0;
+      const half = [1.65, 1.8, 1.2, 1.55][k] * (tall ? 1 : 1.05) / 7.4;
+      const bottom = (tall ? .46 : 1.29) / 3.05;
+      for (let row = 0; row < floors; row++) {
+        const rect = (w, low, high, depth, shade) => {
+          const left = (col + .5 - w) / n, right = (col + .5 + w) / n;
+          const base = (row + low) / floors, top = (row + high) / floors;
+          return [vertex(left, base, depth, shade), vertex(right, base, depth, shade),
+                  vertex(right, top, depth, shade), vertex(left, top, depth, shade)];
+        };
+        const frame = rect(.5, 0, 1, 0, 1);
+        const outer = rect(half + .018, bottom - .012, .914, 0, 1);
+        const inset = rect(half, bottom, .889, .18, .81);
+        quad(...inset);
+        for (let i = 0; i < 4; i++) {
+          const j = (i + 1) % 4;
+          quad(frame[i], frame[j], outer[j], outer[i]);
+          // Normales independientes en el dintel y las caras interiores.
+          const side = pos.length / 3;
+          for (const v of [outer[i], outer[j], inset[j], inset[i]]) {
+            pos.push(pos[v*3], pos[v*3+1], pos[v*3+2]);
+            uv.push(uv[v*2], uv[v*2+1]);
+            blocks.push(id, height, tower);
+            paint.push(color.r, color.g, color.b, i === 2 ? .38 : .68);
+          }
+          quad(side, side + 1, side + 2, side + 3);
+        }
+      }
+    }
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  g.setAttribute('aBlock', new THREE.Float32BufferAttribute(blocks, 3));
+  g.setAttribute('aPaint', new THREE.Float32BufferAttribute(paint, 4));
+  g.setIndex(idx);
+  g.computeVertexNormals();
   return g;
 }
 
@@ -38,10 +87,10 @@ export function facade([map, emissiveMap, normalMap, roughnessMap]) {
   });
   mat.onBeforeCompile = shader => {
     shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', '#include <common>\nattribute vec3 aBlock, aPaint; varying vec4 vBlock; varying vec3 vPaint;')
+      .replace('#include <common>', '#include <common>\nattribute vec3 aBlock; attribute vec4 aPaint; varying vec4 vBlock, vPaint;')
       .replace('#include <begin_vertex>', '#include <begin_vertex>\nvBlock = vec4(aBlock, position.y); vPaint = aPaint;');
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', '#include <common>\nvarying vec4 vBlock; varying vec3 vPaint;')
+      .replace('#include <common>', '#include <common>\nvarying vec4 vBlock, vPaint;')
       .replace('#include <emissivemap_fragment>', `
         #include <emissivemap_fragment>
         vec2 bay = 8.0 * vMapUv;
@@ -51,8 +100,8 @@ export function facade([map, emissiveMap, normalMap, roughnessMap]) {
         float lit = fract(41.7 * (seed.x + .21) * (seed.y + .17));
         float glazing = 1. - smoothstep(.19, .48, roughnessFactor);
         float fromRoof = vBlock.y - vBlock.w;
-        vec3 paint = mix(vec3(.71,.74,.79), vec3(1.16,1.08,.96), finish);
-        if (vPaint.x >= 0.) paint = .27 + 1.22 * vPaint;
+        vec3 paint = mix(vec3(.58,.65,.73), vec3(1.33,1.18,1.08), finish);
+        if (vPaint.x >= 0.) paint = .27 + 1.22 * vPaint.rgb;
         diffuseColor.rgb *= mix(paint, vec3(1.), glazing);
         totalEmissiveRadiance *= .28 + 1.23 * lit;
 
@@ -65,12 +114,12 @@ export function facade([map, emissiveMap, normalMap, roughnessMap]) {
           if (vBlock.z < 1.5) {
             // Europa: vidrio frío y bandas metálicas.
             pane = smoothstep(.12-aa.y, .12+aa.y, min(slot.y, 1.-slot.y));
-            surround = vPaint * .78;
+            surround = vPaint.rgb * .78;
           } else if (vBlock.z < 2.5) {
             // Picasso: montantes blancos continuos.
             float rib = abs(fract(bay.x * 2.) - .5);
             pane = 1. - smoothstep(.245-aa.x, .245+aa.x, rib);
-            surround = vPaint * .78;
+            surround = vPaint.rgb * .78;
           } else {
             // Antigua torre del BBVA: franjas de acero patinado.
             pane = smoothstep(.21-aa.y, .21+aa.y, min(slot.y, 1.-slot.y));
@@ -106,7 +155,10 @@ export function facade([map, emissiveMap, normalMap, roughnessMap]) {
         }
         float baseShade = .62 + .38 * smoothstep(0., 13., vBlock.w);
         float edgeShade = .57 + .43 * smoothstep(.06, .46, fromRoof);
-        diffuseColor.rgb *= baseShade * edgeShade;`);
+        float upper = 1. - smoothstep(.015, .18, 1. - slot.y);
+        float bayShadow = 1. - .23 * upper * (1.-glazing);
+        float weather = .97 + .05 * fract(floor(bay.x) * .776 + finish);
+        diffuseColor.rgb *= baseShade * edgeShade * bayShadow * vPaint.a * weather;`);
   };
   return mat;
 }
@@ -184,44 +236,134 @@ export function awning() {
   return [geometry, new THREE.MeshStandardMaterial({ map, roughness: .94, side: THREE.DoubleSide })];
 }
 
-// Baldosas, juntas de dilatación y registros en las azoteas planas.
-export function roofMaterial() {
+// Azoteas. La textura contiene variación de árido y manchas de humedad.
+// Las juntas se calculan en metros, alineadas con el paño más largo de la
+// huella. El material y la edad aparente son interpretaciones del modelo.
+export function roofMaterial(wet) {
   const rand = random(114);
   const map = tex(512, 512, g => {
-    for (let x = 0; x < 512; x += 16) for (let y = 0; y < 512; y += 16) {
-      const v = 186 + 30 * rand();
-      g.fillStyle = `rgb(${v},${v - 5},${v - 9})`;
-      g.fillRect(x, y, 16, 16);
-      g.fillStyle = x % 128 ? '#76695d44' : '#41393299';
-      g.fillRect(x, y, 1, 16);
-      g.fillStyle = y % 128 ? '#76695d44' : '#41393299';
-      g.fillRect(x, y, 16, 1);
+    g.fillStyle = '#d1d1d1';
+    g.fillRect(0, 0, 512, 512);
+    for (let i = 0; i < 270; i++) {
+      const x = rand() * 512, y = rand() * 512, r = 5 + rand() * 65;
+      const q = g.createRadialGradient(x, y, 0, x, y, r);
+      q.addColorStop(0, rand() > .5 ? '#443d322e' : '#f8f6e533');
+      q.addColorStop(1, '#ffffff00');
+      g.fillStyle = q;
+      g.fillRect(x - r, y - r, 2 * r, 2 * r);
     }
-    for (let i = 0; i < 10; i++) {
-      const x = Math.floor(rand() * 30) * 16, y = Math.floor(rand() * 30) * 16;
-      g.fillStyle = '#584b44';
-      g.fillRect(x, y, 16, 16);
-      g.fillStyle = '#a49d98';
-      g.fillRect(x + 2, y + 3, 12, 12);
+    for (let i = 0; i < 46000; i++) {
+      g.fillStyle = rand() > .55 ? '#28231f42' : '#fffaf84d';
+      g.fillRect(rand() * 512, rand() * 512, 1 + rand() * 2, 1 + rand());
     }
   });
-  return new THREE.MeshStandardMaterial({ map, vertexColors: true, roughness: .88, side: THREE.DoubleSide });
+  const mat = new THREE.MeshStandardMaterial({ map, vertexColors: true, roughness: .88 });
+  mat.onBeforeCompile = shader => {
+    shader.uniforms.uRoofRain = wet;
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nattribute vec2 aDeck; varying vec2 vDeck;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvDeck=aDeck;');
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', `#include <common>
+        varying vec2 vDeck;
+        uniform float uRoofRain;
+        float deckNoise(vec2 p) {
+          vec2 n = fract(p * vec2(.1031,.11369));
+          return fract((n.x+n.y+13.) * (n.x*n.y+17.));
+        }
+        float deckSeam(vec2 p, float w) {
+          vec2 aa = max(fwidth(p),vec2(.0001));
+          vec2 d = abs(fract(p+.5)-.5);
+          vec2 seam = (1.-smoothstep(vec2(w), vec2(w)+aa,d))*min(vec2(1.),w*2./aa);
+          return max(seam.x,seam.y);
+        }`)
+      .replace('#include <roughnessmap_fragment>', `
+        vec2 deck = vMapUv * 16.;
+        float metalRoof = step(1.5,vDeck.x);
+        float tileRoof = 1.-step(.5,vDeck.x);
+        vec2 cell = deck / mix(vec2(1.3,4.),vec2(.53),tileRoof);
+        cell = mix(cell,deck/vec2(.68,6.2),metalRoof);
+        float edge = deckSeam(cell,.017);
+        float lip = deckSeam(cell+vec2(.035,.025),.012);
+        float joint = deckSeam(deck/4.5,.008);
+        float grain = deckNoise(floor(cell) + vDeck.y);
+        float weathering = deckNoise(floor(deck/4.5) + vDeck.y);
+        float relief = (1. - edge * .47) * (1.-joint*.32) + lip * (.08 + .44*metalRoof);
+        float moisture = uRoofRain * (.52 + .46*weathering);
+        diffuseColor.rgb *= relief * (.81+.19*grain+.15*weathering) * (1.-.24*moisture);
+        float roughnessFactor = mix(.91,.42,metalRoof) - .21*moisture;
+      `)
+      .replace('#include <metalnessmap_fragment>', 'float metalnessFactor = metalRoof * .48;');
+  };
+  return mat;
 }
 
-export function rooftop(outline, holes, height, roofs, roofColour) {
+// Para cada azotea o patio, el borde exterior conserva exactamente la cota
+// del edificio. Las caras interiores y el remate bajan hasta el pavimento.
+function roofEdge(loop, boundaries, height, recess, rims) {
+  const count = loop.length;
+  const points = loop.map(([x, z], i) => {
+    const [xa, za] = loop[(i + count - 1) % count], [xb, zb] = loop[(i + 1) % count];
+    const a = Math.hypot(x - xa, z - za), b = Math.hypot(xb - x, zb - z);
+    const ax = (x - xa) / a, az = (z - za) / a, bx = (xb - x) / b, bz = (zb - z) / b;
+    // Unión a inglete, limitada en esquinas agudas y paños muy cortos.
+    const vx = az + bz, vz = -(ax + bx);
+    let s = Math.min(1, a * .58, b * .58) / Math.max(.74, 1 + ax*bx + az*bz);
+    // Los cuerpos de Europa tienen franjas muy estrechas. Recortar el peto
+    // al primer cruce con otro paño o patio, antes de alcanzar su eje medio.
+    for (const ring of boundaries) {
+      for (let j = 0; j < ring.length; j++) {
+        const [u, v] = ring[j], [w, h] = ring[(j + 1) % ring.length];
+        const dx = w - u, dz = h - v, det = vx * dz - vz * dx;
+        if (Math.abs(det) < 1e-7) continue;
+        const t = ((u - x) * dz - (v - z) * dx) / det;
+        const f = ((u - x) * vz - (v - z) * vx) / det;
+        if (t > .00001 && f >= 0 && f <= 1) s = Math.min(s, t * .48 / .62);
+      }
+    }
+    return [x, z, vx * s, vz * s];
+  });
+  const profile = [[0, 0, .93], [.22, 0, 1], [.22, recess - .02, .15], [.62, recess - .012, .36]];
+  rims.push({
+    nu: count, nv: 3,
+    f(u, v) {
+      const [x, z, dx, dz] = points[Math.round(u * count) % count];
+      const [d, y] = profile[Math.round(v * 3)];
+      return [x + d * dx, height - y, z + d * dz];
+    },
+    c: (u, v) => profile[Math.round(v * 3)][2]
+  });
+}
+
+export function rooftop(outline, holes, height, roofs, rims, meta, raised, id) {
   const path = loop => loop.map(([x, z]) => new THREE.Vector2(x, -z));
   const shape = new THREE.Shape(path(outline));
   for (const hole of holes) shape.holes.push(new THREE.Path(path(hole)));
-  const g = new THREE.ShapeGeometry(shape).rotateX(-Math.PI / 2).translate(0, height, 0);
+  const rand = random(19487 * (id + 1));
+  const office = meta.use === 'office' || meta.use === 'commercial' || meta.material === 'glass';
+  const recess = raised ? .36 + rand() * .31 : 0;
+  const boundaries = [outline, ...holes];
+  if (recess) for (const loop of boundaries) roofEdge(loop, boundaries, height, recess, rims);
+  const g = new THREE.ShapeGeometry(shape).rotateX(-Math.PI / 2).translate(0, height - recess, 0);
   const { uv, position } = g.attributes;
-  const [x0, z0] = outline[0], rand = random(Math.floor(2e6 + x0 * 431 + z0 * 773));
-  const surfaces = ['#d3c7b9', '#ad9182', '#c48268', '#cbc3b7', '#adaca4'];
-  const color = new THREE.Color(roofColour || surfaces[Math.floor(rand() * surfaces.length)]);
-  const colors = new Float32Array(position.count * 3);
+  const [x0, z0] = outline[0];
+  let max = 0, ux = 1, uz = 0;
+  outline.forEach(([x, z], i) => {
+    const [a, b] = outline[(i + 1) % outline.length], l = Math.hypot(a-x, b-z);
+    if (l > max) { max = l; ux = (a-x)/l; uz = (b-z)/l; }
+  });
+  const surfaces = ['#dcb8a0', '#b48f7c', '#cb8368', '#d2c7b5', '#adaca4', '#b8b5b1', '#969594'];
+  const surface = Math.floor(rand() * (office ? 3 : 7)) + (office ? 4 : 0);
+  const color = new THREE.Color(meta.roof || surfaces[surface]);
+  const finish = surface < 3 ? 0 : office && meta.material ? 2 : 1;
+  const colors = new Float32Array(position.count * 3), deck = new Float32Array(position.count * 2);
   for (let i = 0; i < position.count; i++) {
-    uv.setXY(i, position.getX(i) / 16, position.getZ(i) / 16);
+    const x = position.getX(i) - x0, z = position.getZ(i) - z0;
+    uv.setXY(i, (x * ux + z * uz) / 16, (z * ux - x * uz) / 16);
+    deck.set([finish, id % 37], i * 2);
     color.toArray(colors, i * 3);
   }
+  g.setAttribute('aDeck', new THREE.BufferAttribute(deck, 2));
   g.setAttribute('color', new THREE.BufferAttribute(colors, 3));
   roofs.push(g);
 }

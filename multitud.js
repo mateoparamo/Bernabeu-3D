@@ -33,6 +33,7 @@ export class Multitud {
     this.pasos = this.looks.map((_,i) => i+1).filter(i => mcd(i,this.looks.length)===1);
     this.seg = this.looks.push([P.by.seg, [1, 1, 1, 0]]) - 1;
     this.vende = this.looks.push([P.by.vende, [1, 1, 1, 0]]) - 1;
+    this.apoyo = contactoGrada(this.group,low);
     this.bufandas = bufandas(this.av, this.group, this.mats, low);
     this.photograph(R);
   }
@@ -199,8 +200,10 @@ export class Multitud {
   // Cada grupo de sprites lleva su propia luz (calle o grada)
   sprites(n) { const g = this.sprG.clone(); g.setAttribute('aS', new THREE.InstancedBufferAttribute(new Float32Array(n * 4), 4)); g.setAttribute('aT', new THREE.InstancedBufferAttribute(new Float32Array(n * 2), 2)); const m = new THREE.ShaderMaterial({ vertexShader: this.spr.vertexShader, fragmentShader: this.spr.fragmentShader, fog: true, uniforms: { ...THREE.UniformsUtils.clone(THREE.UniformsLib.fog), uM: this.spr.uniforms.uM, uT: this.uT, uCel: { value: 0 }, uOla: { value: new THREE.Vector2(-1, 0) }, uL: { value: new THREE.Color(1, 1, 1) } } }); const M = new THREE.InstancedMesh(g, m, n); M.frustumCulled = false; M.count = 0; return M; }
   // Reparte los cuerpos 3D entre las personas mas cercanas. L: [{x,y,z,ry,s,look,clip,ph,rate}] ; marca p.on
-  begin() { this.bufandas.begin(); for (const A of this.all) for (const l of 'hml') A.pool[l].userData.n = 0; }
+  begin() { this.apoyo.count=0; this.bufandas.begin(); for (const A of this.all) for (const l of 'hml') A.pool[l].userData.n = 0; }
   body(p, d) {
+    // Marcar también el sprite como sustituido si el cuerpo tapa la cámara.
+    if (p.oculto) return true;
     const [A, col] = this.looks[p.look], D = this.dist;
     let l = d < D[0] ? 'h' : d < D[1] ? 'm' : d < D[2] ? 'l' : null;
     while (l && A.pool[l].userData.n >= this.cap[l]) l = l === 'h' ? 'm' : l === 'm' ? 'l' : null;
@@ -212,20 +215,59 @@ export class Multitud {
     const forma = Math.sin(id * 12.31) * cerca;
     const ancho = p.s * (1 + forma * .077), fondo = p.s * (1 + forma * .066);
     mm.makeRotationY(p.ry);
+    let x = p.x, y = p.y, z = p.z;
     escala.set(ancho, p.s, fondo);
-    mm.scale(escala).setPosition(p.x,p.y,p.z);
+    if (p.M) {
+      // En la grada hay 46 cm entre el origen del personaje y el canto
+      // de la fila. Al ponerse de pie debe quedar delante de la butaca.
+      const sentado = p.clip.startsWith('sent');
+      const dz = sentado ? .037 : -.225;
+      x += Math.sin(p.ry)*dz;
+      z += Math.cos(p.ry)*dz;
+      if (sentado) {
+        escala.set(min(ancho,1.04),.971+.23*(p.s-1),.946+.32*(p.s-1));
+        y += .009;
+      }
+      if (d<16 && this.apoyo.count<this.apoyo.instanceMatrix.count) {
+        const suelo = sentado ? -.293 : -.026;
+        const fade = min(1,(16-d)/4);
+        mancha.copy(mm).scale(tamano.set(.58*fade,1,.42*fade))
+          .setPosition(x+Math.sin(p.ry)*suelo,p.y+.006,z+Math.cos(p.ry)*suelo);
+        this.apoyo.setMatrixAt(this.apoyo.count++,mancha);
+      }
+    }
+    mm.scale(escala).setPosition(x,y,z);
     const luz = (p.sh ?? 1) * (1 + .128 * Math.cos(id * 5.32) * cerca);
     const semilla = id * .718314 - floor(id * .718314);
     const publico = p.look < this.seg;
     const tinte = [col[0]*luz,col[1]*luz,col[2]*luz,publico ? -semilla : 0];
-    const anim = [r[0],r[1],r[2]*(p.rate || 1),p.ph];
+    const anim = [r[0],r[1],r[2]*(p.rate || 1),p.ph+(p.wave ? 0 : p.desfase || 0)];
     H.put(M, M.userData.n++, mm, anim, tinte);
     if (publico && semilla < .26 && l !== 'l') this.bufandas.add(A,mm,anim,l==='h',semilla/.26);
     return true;
   }
-  end() { this.bufandas.end(); for (const A of this.all) for (const l of 'hml') H.flush(A.pool[l], A.pool[l].userData.n); }
+  end() { if (this.apoyo.count) this.apoyo.instanceMatrix.needsUpdate=true; this.bufandas.end(); for (const A of this.all) for (const l of 'hml') H.flush(A.pool[l], A.pool[l].userData.n); }
 }
 const mm = new THREE.Matrix4(), escala = new THREE.Vector3();
+const mancha = new THREE.Matrix4(), tamano = new THREE.Vector3();
+
+function contactoGrada(grupo,low) {
+  const map=tex(64,64,ctx=>{
+    const grad=ctx.createRadialGradient(32,32,1,32,32,32);
+    grad.addColorStop(0,'rgba(0,0,0,.60)');
+    grad.addColorStop(.52,'rgba(0,0,0,.29)');
+    grad.addColorStop(1,'rgba(0,0,0,0)');
+    ctx.fillStyle=grad;
+    ctx.fillRect(0,0,64,64);
+  },{clamp:true});
+  const geo=new THREE.PlaneGeometry(1,1).rotateX(-PI/2);
+  const mat=new THREE.MeshBasicMaterial({map,transparent:true,depthWrite:false,polygonOffset:true,polygonOffsetFactor:-1});
+  const mesh=new THREE.InstancedMesh(geo,mat,low?128:440);
+  mesh.frustumCulled=false;
+  mesh.count=0;
+  grupo.add(mesh);
+  return mesh;
+}
 
 // El cuello y los extremos de cada bufanda siguen el pecho de su propia
 // animación. Solo se copian las tres filas de esa matriz al atlas común.

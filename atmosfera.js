@@ -1,22 +1,5 @@
-// Posición solar de referencia en el equinoccio de marzo. Hora peninsular CET.
-// El eje del campo está girado respecto al meridiano.
-import { giro } from './planta.js';
 import { alturaEdificio } from './barrio.js';
 import * as THREE from 'three';
-import { PI, sin, cos, lerp } from './geo.js';
-
-export const minutosMadrid = h => lerp(15 * 60, 22.5 * 60, h);
-
-export function solMadrid(h) {
-  const rad = PI / 180, lat = 40.45306 * rad, lon = -3.68835;
-  // Declinación ~0°. Corrección por longitud y ecuación del tiempo (~−7,5 min).
-  const solar = minutosMadrid(h) - 60 + 4 * lon - 7.5;
-  const H = (solar / 4 - 180) * rad;
-  const sur = sin(lat) * cos(H), oeste = sin(H);
-  return new THREE.Vector3(
-    sur * cos(giro) + oeste * sin(giro), cos(lat) * cos(H), oeste * cos(giro) - sur * sin(giro)
-  );
-}
 
 // Una misma bóveda para el fondo visible y los reflejos prefiltrados del metal.
 export function sky() {
@@ -91,6 +74,9 @@ export function sky() {
           vec2 g=v.xz/(v.y+.4)*210., f=fract(g)-.5;
           c+=step(.997,hash(floor(g)))*exp(-dot(f,f)*26.)*night*.36*smoothstep(.06,.32,y);
         }
+        // El mapa se disuelve en la bruma. El cielo bajo comparte su color
+        // para que el límite lejano del suelo no trace una línea en el aire.
+        if(env<.5) c = mix(hor, c, smoothstep(-.044,.015,v.y));
         if(env>.5 && v.y<0.) {
           vec3 suelo = mix((hor+gl*.28)*vec3(.255,.239,.226), vec3(.041,.037,.035), night);
           c = mix(c, suelo, smoothstep(0.,.11,-v.y));

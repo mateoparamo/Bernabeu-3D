@@ -34,12 +34,14 @@
     <button data-modo="tercera" aria-pressed="false"><i data-icon="andar"></i><span>Con personaje<small>Sigue a tu personaje al andar</small></span></button>
     <button data-modo="primera" aria-pressed="false"><i data-icon="ver"></i><span>Primera persona<small>Camina sin ver a tu personaje</small></span></button>
     <button data-modo="libre" aria-pressed="false"><i data-icon="vuelo"></i><span>Cámara libre<small>Vuela sin mover al personaje</small></span></button>
-    <h2 id="fachadas">Fachadas</h2>
+    <h2 id="fachadas">Fachadas y entorno</h2>
     <div role="group" aria-labelledby="fachadas" class="esquinas">
       <button data-lugar="principal">Castellana</button>
       <button data-lugar="plaza">Sagrados Corazones</button>
       <button data-lugar="oeste">Castellana y Rafael Salgado</button>
       <button data-lugar="este">Padre Damián y Rafael Salgado</button>
+      <button data-lugar="bus">Parada 44</button>
+      <button data-lugar="torre">Torre Europa</button>
     </div>
     <button id="captura"><i data-icon="camara"></i>Hacer foto</button>
   </section>
@@ -48,12 +50,17 @@
     <div><button>Volver</button><a>Descargar foto</a></div>
   </dialog>
   <section id="luz" class="flotante" hidden aria-label="Iluminación">
-    <label for="hora">Hora de Madrid</label>
-    <small>Simulación del equinoccio de marzo</small>
-    <input type="range" id="hora" min="0" max="1" step="0.005" value="0.535">
-    <div class="fila">
-      <button data-h="0.13">Tarde</button><button data-h="0.58">Ocaso</button><button data-h="0.93">Noche</button>
+    <div class="dia"><label for="hora">Hora de Madrid</label><output id="horaElegida" for="hora"></output></div>
+    <div class="dia">
+      <input type="date" id="fecha" aria-label="Fecha en Madrid" min="2000-01-01" max="2099-12-31">
+      <button id="ahora" title="Usar la fecha y la hora actuales de Madrid">Ahora</button>
     </div>
+    <input type="range" id="hora" min="0" max="1" step="any">
+    <div class="fila horas">
+      <button data-h>Alba<small></small></button><button data-h>Día<small></small></button>
+      <button data-h>Ocaso<small></small></button><button data-h>Noche<small></small></button>
+    </div>
+    <label class="dia lluvia" for="mojado">Pavimento mojado<input type="checkbox" id="mojado"></label>
     <button id="play" aria-pressed="false">Ver caer la noche</button>
   </section>
   <div id="orbita" hidden>

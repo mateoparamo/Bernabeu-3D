@@ -40,7 +40,7 @@ export function probarCamara() {
     keys.clear();
     comprobar(c.pos.y < arranque.y && c.pos.distanceTo(arranque) > 1, 'Fallo en el descenso');
     const lugares = [...document.querySelectorAll('[data-lugar]')];
-    comprobar(lugares.length === 4, 'Faltan fachadas');
+    comprobar(lugares.length === 6, 'Faltan vistas exteriores');
     for (const lugar of lugares) {
       pulsar('#objetivo');
       lugar.click();
@@ -56,7 +56,7 @@ export function probarCamara() {
     comprobar(c.mode === 'pie' && Y.fp && Y.sit && Y.p.equals(origen), 'Error al volver al asiento');
     pulsar('[data-modo=tercera]');
     comprobar(Y.group.visible && Y.sit && !Y.fp, 'No se ve al personaje en su asiento');
-    return { camaras: 3, fachadas: lugares.length, gestos: document.querySelectorAll('[data-gesto]').length, asiento: true };
+    return { camaras: 3, exteriores: lugares.length, gestos: document.querySelectorAll('[data-gesto]').length, asiento: true };
   } finally {
     keys.clear();
     pulsar('[data-v=aerea]');

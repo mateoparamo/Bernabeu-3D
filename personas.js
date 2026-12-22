@@ -394,7 +394,51 @@ export function bodyMaterial(A, tex, { interp = true, o = {} } = {}) {
 const htex = (d, w, h) => { const u = new Uint16Array(d.length); for (let i = 0; i < d.length; i++) u[i] = THREE.DataUtils.toHalfFloat(d[i]); const t = new THREE.DataTexture(u, w, h, THREE.RGBAFormat, THREE.HalfFloatType); t.needsUpdate = true; return t; };
 const ftex = (data, w, h) => { const t = new THREE.DataTexture(data, w, h, THREE.RGBAFormat, THREE.FloatType); t.needsUpdate = true; return t; };
 // Textura con todas las animaciones de multitud de un cuerpo
-export function bake(P, A, names) { const rows = {}; let h = 0; for (const n of names) { const c = P.clips[n][A.g]; rows[n] = [h, c.n, c.fps, c.v]; h += c.n; } const d = new Float32Array(h * NB * 12), ps = newPose(); for (const n of names) { const c = P.clips[n][A.g]; for (let f = 0; f < c.n; f++) { sample(c, f / c.fps, ps); skin(A, ps, d, (rows[n][0] + f) * NB * 12); } } return { tex: htex(d, NB * 3, h), rows }; }
+export function bake(P, A, names) {
+  const rows = {};
+  let h = 0;
+  for (const n of names) {
+    const c = P.clips[n][A.g];
+    rows[n] = [h, c.n, c.fps, c.v];
+    h += c.n;
+  }
+  const d = new Float32Array(h * NB * 12), ps = newPose(), reposo = newPose();
+  for (const n of names) {
+    const c = P.clips[n][A.g], sentado = n.startsWith('sent');
+    const base = sentado ? P.clips.sent[A.g] : P.clips.parado2[A.g];
+    for (let f = 0; f < c.n; f++) {
+      sample(c, f / c.fps, ps);
+      // Dos de las capturas miran más de 110° hacia atrás. La mezcla de
+      // poses conserva el gesto, con la atención puesta en el partido.
+      if (n === 'sent2' || n === 'mira' || n === 'sent3') {
+        sample(base, f * base.n / (c.n * base.fps), reposo);
+        blend(ps, reposo, n === 'sent2' ? .64 : n === 'mira' ? .50 : .22);
+        if (n === 'sent3' && A.g === 'm') {
+          // La postura original estira ambas piernas 88 cm, hasta la fila
+          // inferior. Adoptar la flexión de rodilla de la captura sentada.
+          ps.q.set(reposo.q.subarray(0,8));
+          ps.q.set(reposo.q.subarray(20*4),20*4);
+          ps.p.set(reposo.p);
+        }
+      }
+      const inicio = (rows[n][0] + f) * NB * 12;
+      skin(A, ps, d, inicio);
+      if (sentado) {
+        // Retraer el apoyo del pie hasta la huella del peldaño. El ajuste
+        // de la tibia se anula en la rodilla y la suela permanece plana.
+        for (const pantorrilla of [HU.pantI,HU.pantD]) {
+          const tibia = inicio + pantorrilla*12;
+          const retroceso = A.g === 'm' ? .17 : .18;
+          for (let i=0;i<4;i++) d[tibia+8+i] -= d[tibia+4+i]*retroceso/.49;
+          d[tibia+11] += retroceso;
+          d[tibia+23] += retroceso*.85;
+          d[tibia+35] += retroceso*.85;
+        }
+      }
+    }
+  }
+  return { tex: htex(d, NB * 3, h), rows };
+}
 export function pool(geo, mat, n) { const g = geo.clone(); g.setAttribute('aA', new THREE.InstancedBufferAttribute(new Float32Array(n * 4), 4)); g.setAttribute('aC', new THREE.InstancedBufferAttribute(new Float32Array(n * 4).fill(1), 4)); const M = new THREE.InstancedMesh(g, mat, n); M.customDepthMaterial = mat.userData.depth; M.frustumCulled = false; M.count = 0; return M; }
 export const flush = (M, n) => { if (n !== undefined) M.count = n; M.instanceMatrix.needsUpdate = M.geometry.attributes.aA.needsUpdate = M.geometry.attributes.aC.needsUpdate = true; };
 export function put(M, i, m, a, c) { M.setMatrixAt(i, m); M.geometry.attributes.aA.setXYZW(i, a[0], a[1], a[2], a[3]); M.geometry.attributes.aC.setXYZW(i, c[0], c[1], c[2], c[3]); }

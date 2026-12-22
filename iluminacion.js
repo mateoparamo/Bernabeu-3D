@@ -1,6 +1,6 @@
 // Detalles visuales de los elementos luminosos ya presentes en la maqueta.
 import * as THREE from 'three';
-import { tex, box, merge, grids, beam, lerp } from './geo.js';
+import { tex, box, merge, grids, beam, lerp, rnd } from './geo.js';
 
 export function proyectores(add, inside, inMat) {
   // Cada carcasa contiene un panel inclinado hacia el terreno de juego.
@@ -40,9 +40,55 @@ export function proyectores(add, inside, inMat) {
   return mat;
 }
 
+function interiores() {
+  // Cada vano tiene un falso techo iluminado, siluetas a contraluz,
+  // carpintería y una barandilla a través del cristal.
+  return tex(2048, 128, (g, w, h) => {
+    g.fillStyle = '#181a23';
+    g.fillRect(0, 0, w, h);
+    for (let i = 0; i < 32; i++) {
+      const luz = rnd(.55, 1);
+      g.save();
+      g.translate(i * 64, 0);
+      g.globalAlpha = luz;
+      const pared = g.createLinearGradient(0, 14, 0, h);
+      pared.addColorStop(0, '#ffefbf');
+      pared.addColorStop(.24, '#d6a56c');
+      pared.addColorStop(.66, '#8a664c');
+      pared.addColorStop(1, '#2b2626');
+      g.fillStyle = pared; g.fillRect(1, 6, 62, h - 12);
+      g.fillStyle = '#795235'; g.fillRect(1, 6, 62, 12);
+      g.fillStyle = '#fff4db'; g.fillRect(1, 15, 62, 5);
+      g.fillRect(14, 8, 33, 3);
+      if (i % 3 === 0) {
+        g.fillStyle = '#363643'; g.fillRect(9, 33, 48, 25);
+        g.fillStyle = '#5c7569'; g.fillRect(11, 35, 44, 21);
+      }
+      g.globalAlpha = 1;
+      for (let k = 0; k < 4; k++) if (rnd() < .7) {
+        const x = 10 + k * 14, y = 44 + (i * 13 + k * 7) % 17;
+        g.fillStyle = ['#423737', '#1d2130', '#483d36'][(k + i) % 3];
+        g.beginPath();
+        g.arc(x, y, 4.7, 0, Math.PI * 2);
+        g.moveTo(x - 9, 104);
+        g.lineTo(x - 8, y + 14);
+        g.quadraticCurveTo(x, y - 4, x + 8, y + 14);
+        g.lineTo(x + 9, 104);
+        g.fill();
+      }
+      g.fillStyle = '#161e2ad9'; g.fillRect(0, 99, 64, 25);
+      g.fillStyle = '#171a24'; g.fillRect(0, 76, 64, 4);
+      g.fillStyle = '#b7b9b9'; g.fillRect(0, 76, 64, 1);
+      g.fillStyle = '#1d2332'; g.fillRect(0, 0, 3, 128);
+      g.restore();
+    }
+  });
+}
+
 // Vitrinas del anillo de palcos. Se conservan las ubicaciones y siluetas
 // del proyecto, con un cristal que refleja el césped y el graderío.
-export function cristaleras(mapa, puerta) {
+export function cristaleras(puerta) {
+  const mapa = interiores();
   const cristal = new THREE.MeshBasicMaterial({ map: mapa, side: THREE.DoubleSide });
   cristal.onBeforeCompile = shader => {
     puerta(shader);
@@ -55,6 +101,9 @@ export function cristaleras(mapa, puerta) {
         vec3 r = reflect(-haciaOjo, n);
         float fresnel = pow(1.-clamp(abs(dot(n,haciaOjo)),0.,1.),4.);
         vec3 reflejo = mix(vec3(.028,.073,.039), vec3(.085,.126,.207), smoothstep(-.4,.15,r.y));
+        // Brillo azulado del halo en el cristal inclinado respecto al ojo.
+        float banda = smoothstep(.10,.15,r.y) * (1.-smoothstep(.20,.24,r.y));
+        reflejo += vec3(.018,.073,.24) * banda;
         reflejo += vec3(.37,.45,.62)*smoothstep(.4,.8,r.y);
         float marco = smoothstep(.025,.055,min(u,1.-u))*smoothstep(.054,.092,min(v,1.-v));
         float brillo = smoothstep(.8,.96, v) * .19 + .025*smoothstep(.22,.6,u);

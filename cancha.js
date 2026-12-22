@@ -2,6 +2,7 @@
 // continuas sobre las seis bandejas y las briznas cercanas a la cámara.
 import * as THREE from 'three';
 import { tex, clamp, TAU, PI, cos, sin } from './geo.js';
+import { HU, NB } from './personas.js';
 import { PASILLOS, peldaños } from './pasillos.js';
 
 export function cesped(low) {
@@ -101,25 +102,41 @@ export function cesped(low) {
   }, { clamp: true, aniso: 16 });
 }
 
-// Una llamada de dibujo para los 22 jugadores y otra para el balón.
-// Cada jugador proyecta una sombra de contacto
-// y penumbras tenues opuestas a las cuatro líneas de focos. El balón se
-// separa de su sombra al elevarse y la penumbra se ensancha.
-export function sombrasDePartido(gear) {
-  const sombra = tex(128, 128, g => {
-    g.translate(64, 64);
-    function mancha(x, y, rx, ry, opacidad) {
-      g.save(); g.translate(x, y); g.scale(rx, ry);
-      const fade = g.createRadialGradient(0, 0, 0, 0, 0, 1);
-      fade.addColorStop(0, 'rgba(0,0,0,' + opacidad + ')');
-      fade.addColorStop(1, 'rgba(0,0,0,0)');
-      g.fillStyle = fade; g.fillRect(-1, -1, 2, 2); g.restore();
+// Cada contacto usa la pose ya calculada para la piel. Los centros de las
+// suelas se toman del modelo en reposo solo una vez por cuerpo.
+const apoyos = new WeakMap();
+function anatomia(A) {
+  if (apoyos.has(A)) return apoyos.get(A);
+  const { position, aJ } = A.geo.h.attributes;
+  const puntos = [];
+  for (const pie of [HU.pieI, HU.pieD]) {
+    const b = new THREE.Box3(), p = new THREE.Vector3();
+    for (let i = 0; i < position.count; i++) {
+      const j = aJ.getX(i);
+      if ((j === pie || j === pie + 1) && position.getY(i) < .035)
+        b.expandByPoint(p.fromBufferAttribute(position, i));
     }
-    for (let i = 0; i < 4; i++) {
-      mancha(0, 23, 9, 37, .16);
-      g.rotate(PI / 2);
-    }
-    mancha(0, 0, 14, 14, .48);
+    const x = (b.min.x + b.max.x) * .5;
+    puntos.push([pie, x, b.min.y, b.max.z - .04], [pie + 1, x, b.min.y, b.min.z + .04]);
+  }
+  for (const j of [HU.pantI, HU.pantD, HU.pelvis, HU.pecho, HU.cabeza, HU.anteI, HU.anteD]) {
+    const m = new THREE.Matrix4().fromArray(A.inv[j]).invert();
+    puntos.push([j, ...m.elements.slice(12, 15)]);
+  }
+  apoyos.set(A, puntos);
+  return puntos;
+}
+
+// La luz llega desde cuatro filas de focos. Proyectamos los segmentos
+// articulados sobre el césped y ensanchamos la penumbra con la altura.
+// Una sola llamada adicional para todos los contactos y las cuatro sombras.
+export function sombrasDePartido(gear, focos) {
+  const sombra = tex(64, 64, g => {
+    const fade = g.createRadialGradient(32, 32, 0, 32, 32, 32);
+    fade.addColorStop(0, '#000000db');
+    fade.addColorStop(.4, '#00000085');
+    fade.addColorStop(1, '#00000000');
+    g.fillStyle = fade; g.fillRect(0, 0, 64, 64);
   }, { clamp: true });
   const mat = new THREE.MeshBasicMaterial({
     map: sombra, transparent: true, depthWrite: false,
@@ -129,19 +146,72 @@ export function sombrasDePartido(gear) {
   const sombras = new THREE.InstancedMesh(plane, mat, 22);
   sombras.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
   sombras.frustumCulled = false;
+  mat.opacity = .39;
   const pelota = new THREE.Mesh(plane, mat.clone());
-  gear.add(sombras, pelota);
-  const pose = new THREE.Matrix4().makeScale(5, 1, 5);
+  const miembros = [
+    [0,4,.34], [2,5,.34], [4,6,.45], [5,6,.45], [6,7,.64], [7,8,.50], [7,9,.33], [7,10,.33]
+  ];
+  const max = 22 * (4 + miembros.length * 4);
+  const opacidad = new THREE.InstancedBufferAttribute(new Float32Array(max), 1).setUsage(THREE.DynamicDrawUsage);
+  const geo = plane.clone(), penumbra = mat.clone();
+  geo.setAttribute('aOpacidad', opacidad);
+  penumbra.opacity = 1;
+  penumbra.onBeforeCompile = shader => {
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nattribute float aOpacidad; varying float vOpacidad;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvOpacidad = aOpacidad;');
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', '#include <common>\nvarying float vOpacidad;')
+      .replace('#include <map_fragment>', '#include <map_fragment>\ndiffuseColor.a *= vOpacidad;');
+  };
+  const huellas = new THREE.InstancedMesh(geo, penumbra, max);
+  huellas.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+  huellas.name = 'Sombras de los futbolistas';
+  huellas.frustumCulled = false;
+  huellas.count = sombras.count = 0;
+  gear.add(sombras, pelota, huellas);
+  const pose = new THREE.Matrix4(), m = new THREE.Matrix4();
+  const puntos = Array.from({ length: 11 }, () => new THREE.Vector3());
+  const proy = puntos.map(() => new THREE.Vector3());
+  function trazo(a, b, ancho, alpha) {
+    const dx = b.x - a.x, dz = b.z - a.z, d = Math.hypot(dx, dz);
+    const c = d ? dx / d : 1, s = d ? dz / d : 0, l = d + ancho;
+    m.set(c*l, 0, -s*ancho, (a.x+b.x)*.5, 0, 1, 0, .029, s*l, 0, c*ancho, (a.z+b.z)*.5, 0, 0, 0, 1);
+    opacidad.setX(huellas.count, alpha);
+    huellas.setMatrixAt(huellas.count++, m);
+  }
   return partido => {
+    huellas.count = 0;
+    sombras.count = partido.J.length;
+    const luz = .055 + .085 * clamp(((focos?.color.r ?? 7) - .7) / 6.3);
     for (let i = 0; i < partido.J.length; i++) {
       const j = partido.J[i];
-      sombras.setMatrixAt(i, pose.setPosition(j.x, .031, j.z));
+      sombras.setMatrixAt(i, pose.makeScale(1.43, 1, 1.43).setPosition(j.x, .027, j.z));
+      if (!j.v) continue;
+      const bind = anatomia(j.v.A), d = j.v.d, c = cos(j.ry), s = sin(j.ry);
+      for (let k = 0; k < bind.length; k++) {
+        const [h, x, y, z] = bind[k], o = 12 * (j.row * NB + h);
+        const X = d[o]*x + d[o+1]*y + d[o+2]*z + d[o+3];
+        const Y = d[o+4]*x + d[o+5]*y + d[o+6]*z + d[o+7];
+        const Z = d[o+8]*x + d[o+9]*y + d[o+10]*z + d[o+11];
+        const a = puntos[k].set(j.x + c*X + s*Z, Math.max(0, Y + .01), j.z - s*X + c*Z);
+        if (k < 4) trazo(a, a, .31 + .45 * a.y, .81 / (1 + 16 * a.y));
+      }
+      for (let f = 0; f < 4; f++) {
+        const lado = f % 2 ? 1 : -1;
+        const x = f < 2 ? lado * 55.25 : j.x * .54, z = f < 2 ? j.z * .54 : lado * 37.4;
+        for (let k = 0; k < puntos.length; k++) {
+          const a = puntos[k], t = a.y / (45.7 - a.y);
+          proy[k].set(a.x + (a.x - x)*t, 0, a.z + (a.z - z)*t);
+        }
+        for (const [a,b,w] of miembros) trazo(proy[a], proy[b], w + puntos[a].y * .18, luz);
+      }
     }
-    sombras.instanceMatrix.needsUpdate = true;
+    sombras.instanceMatrix.needsUpdate = huellas.instanceMatrix.needsUpdate = opacidad.needsUpdate = true;
     const p = partido.b.p, altura = clamp(p.y - .112, 0, 6);
-    pelota.position.set(p.x, .034, p.z);
-    pelota.scale.setScalar(1.7 + altura * .7);
-    pelota.material.opacity = 1 / (1 + altura);
+    pelota.position.set(p.x, .032, p.z);
+    pelota.scale.setScalar(.43 + altura * .49);
+    pelota.material.opacity = .85 / (1 + altura * 1.8);
   };
 }
 

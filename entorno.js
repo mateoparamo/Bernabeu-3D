@@ -3,6 +3,7 @@
 import * as THREE from 'three';
 import * as G from './geo.js';
 import { locales } from './locales.js';
+import { arbolado, completar, transporte } from './paseo.js';
 const { sin, cos, PI, TAU, abs, floor, rnd, pick, lerp, clamp, grids, merge, tex, noiseTex } = G;
 const D = THREE.DoubleSide, Std = o => new THREE.MeshStandardMaterial(o);
 
@@ -117,8 +118,8 @@ export function city({ low, zone, ground, coche, fach }) {
       shared.set(a + '/' + loop[(i + 1) % loop.length], height);
     });
   }
-  const F = fach.f.map(facade), W = F.map(() => []), shop = [], roofs = [], parap = [];
-  const bal = [], toldo = [], guards = [], sills = [];
+  const F = fach.f.map(facade), W = F.map(() => []), shop = [], roofs = [], parap = [], rims = [];
+  const bal = [], toldo = [], guards = [], sills = [], ribs = [];
   const shopM = storefront(fach.baja);
   // Mismas plantas y patios en todos los dispositivos, hasta el límite del
   // mapa. En la distancia solo se omiten balcones, petos y escaparates.
@@ -141,23 +142,47 @@ export function city({ low, zone, ground, coche, fach }) {
       const len = Math.hypot(dx, dz);
       if (len < .01) return;
       const neighbor = shared.get(b + '/' + a) || 0;
-      if (neighbor || hall || len < 1.15) {
-        if (neighbor < height) party.push({
+      if (neighbor >= height) return;
+      if (hall || (!office && (neighbor || len < 1.15))) {
+        party.push({
           nu: 1, nv: 1, f: (u, t) => [a[0] + dx * u, lerp(neighbor, height, t), a[1] + dz * u],
           c: (u, t) => .58 + .42 * t
         });
         return;
       }
-      // Guardar el primer vano al crear el paño. grids evalúa las funciones
+      // Guardar el primer vano al crear el paño. walls evalúa las funciones
       // más tarde, cuando run ya ha recorrido el perímetro entero.
-      const n = Math.max(1, Math.round(len / 3.7)), first = run;
+      const bayWidth = [3.7, 3.35, 3.95, 3.55][id % 4];
+      const n = Math.max(1, Math.round(len / bayWidth)), first = run;
+      const angle = -Math.atan2(dz, dx), cx = a[0] + dx / 2, cz = a[1] + dz / 2;
+      const nx = -dz / len, nz = dx / len, bay = len / n;
+      const distance = Math.hypot(cx, cz), base = Math.max(start, neighbor);
+      const near = distance < (low ? 212 : 280);
+      const detail = k !== 4 && len > 2.4 && loop === P && distance < (low ? 178 : 214)
+        ? { n, floors, first, k, nx, nz } : null;
       run += n;
       W[k].push({
-        id, height, tower, colour: meta.colour, nu: 1, nv: 1,
-        f: (u, t) => [a[0] + dx * u, lerp(start, height, t), a[1] + dz * u],
-        uv: (u, t) => [(first + u * n) / 8, (row + t * floors) / 8]
+        id, height, tower, colour: meta.colour, detail,
+        f: (u, t) => [a[0] + dx * u, lerp(base, height, t), a[1] + dz * u],
+        uv: (u, t) => [(first + u * n) / 8, (row + floors - (1 - t) * (height - base) / step) / 8]
       });
-      if (far) return;
+      // Montantes y líneas de forjado apoyados en la modulación del vidrio.
+      // Las bandas de una parte nunca atraviesan la cubierta de otra.
+      if (tower === 2) {
+        for (let j = 0; j < n * 2; j++) {
+          const t = j / (n * 2);
+          ribs.push([a[0] + dx * t, (height + base) / 2, a[1] + dz * t, angle,
+            Math.min(.38, bay * .13), height - base, .38, '#ebebea']);
+        }
+      } else if (tower || (k === 4 && near && len > 3)) {
+        for (let j = 1; j < floors; j++) {
+          const y = start + step * j;
+          if (y <= base + .2) continue;
+          ribs.push([cx, y, cz, angle, len + .02, tower === 3 ? .46 : .23,
+            tower === 3 ? .76 : .41, tower === 3 ? '#864b31' : meta.colour || '#bcb9ae']);
+        }
+      }
+      if (far || neighbor) return;
       // Ajustar módulos completos a la longitud del frente, sin partir las
       // puertas en las esquinas. Los quiebros estrechos solo muestran piedra.
       const modules = Math.max(1, Math.round(len / 7.5));
@@ -165,12 +190,8 @@ export function city({ low, zone, ground, coche, fach }) {
         nu: 1, nv: 1, f: (u, t) => [a[0] + dx * u, t * 4.2, a[1] + dz * u],
         uv: (u, t) => [(len < 3.6 ? .20 + u * .08 : first + u * modules) / 8, t]
       });
-      const angle = -Math.atan2(dz, dx), cx = a[0] + dx / 2, cz = a[1] + dz / 2;
-      parap.push(G.box(len, .32, .3, cx, height - .18, cz, angle));
       if (start) parap.push(G.box(len, .28, .5, cx, 4.22, cz, angle));
       if (!start || loop !== P || len < 2.4 || k === 4) return;
-      const nx = -dz / len, nz = dx / len, bay = len / n;
-      const near = Math.hypot(cx, cz) < (low ? 212 : 280);
       for (let c = 0; c < n; c++) {
         const tall = k === 2 || (first + c) % 2 === 0;
         const balcony = len > 8 && k !== 2 && tall && (c + id) % 3 && bay > 3;
@@ -192,7 +213,7 @@ export function city({ low, zone, ground, coche, fach }) {
         }
       }
     });
-    rooftop(P, H, height, roofs, meta.roof);
+    rooftop(P, H, height, roofs, rims, meta, tower || Math.hypot(x, z) < (low ? 330 : 490), id);
   });
   F.forEach((m, i) => {
     if (W[i].length) add(walls(W[i]), m);
@@ -201,8 +222,14 @@ export function city({ low, zone, ground, coche, fach }) {
   add(grids(shop), shopM);
   if (party.length) add(grids(party), Std({ color: '#b8a897', vertexColors: true, roughness: .94 }));
   out.shop = shopM;
-  add(merge(roofs), roofMaterial());
+  add(merge(roofs), roofMaterial(GU.uWet));
+  add(grids(rims), Std({ color: '#cec5b4', vertexColors: true, roughness: .79, flatShading: true, side: D }));
   add(merge(parap), Std({ color: '#cbbfae', roughness: .9 }));
+  inst(G.box(1, 1, 1), Std({ roughness: .47, metalness: .24 }), ribs, (M, p, i) => {
+    const [x, y, z, angle, w, h, depth, color] = p;
+    M.setMatrixAt(i, mt.makeRotationY(angle).scale(v.set(w, h, depth)).setPosition(x, y, z));
+    M.setColorAt(i, cc.set(color));
+  });
   const stone = Std({ color: '#d3cabc', roughness: .82 });
   inst(G.box(3, .16, 1.19), stone, bal, (M, p, i) => put(M, i, ...p));
   inst(G.box(1, .085, .26), stone, sills, (M, [x, y, z, angle, width], i) => {
@@ -222,13 +249,14 @@ export function city({ low, zone, ground, coche, fach }) {
         v.sub(c0).normalize(); N.push(v.x, v.y * .7 + .35, v.z); U.push((x + 1) / 2, (y + 1) / 2); } I.push(n, n + 1, n + 2, n, n + 2, n + 3); } const g = new THREE.BufferGeometry(); g.setAttribute('color', new THREE.Float32BufferAttribute(C, 3)); g.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(N, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(U, 2)); g.setIndex(I); return g; };
   const lm = Std({ map: leaf, vertexColors: true, alphaTest: .32, side: D, roughness: .8 }); lm.onBeforeCompile = s => { s.uniforms.uTime = GU.uTime; s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nuniform float uTime;').replace('#include <begin_vertex>', '#include <begin_vertex>\ntransformed.xz+=sin(uTime*1.3+position.yx*2.1+instanceMatrix[3].xz)*.05;'); s.fragmentShader = s.fragmentShader.replace('#include <normal_fragment_begin>', 'float faceDirection=1.; vec3 normal=normalize(vNormal); vec3 nonPerturbedNormal=normal;'); };
   const tree = planeTree(low);
-  const T = zone.t.map(p => [p[0], p[1], rnd(TAU), rnd(.72, 1.12), rnd(.72, 1.12), rnd() < .16]), nr = T.filter(p => Math.hypot(p[0], p[1]) < 235), fr = T.filter(p => { const d = Math.hypot(p[0], p[1]); return d >= 235 && d < (low ? 380 : 600); });
+  const T = arbolado(zone.t).map(p => [p[0], p[1], rnd(TAU), rnd(.72, 1.12), rnd(.72, 1.12), rnd() < .16]), nr = T.filter(p => Math.hypot(p[0], p[1]) < 235), fr = T.filter(p => { const d = Math.hypot(p[0], p[1]); return d >= 235 && d < (low ? 380 : 600); });
   const setT = (M, p, i) => put(M, i, p[0], 0, p[1], p[2], p[3]), setL = (M, p, i) => { setT(M, p, i); M.setColorAt(i, p[5] ? cc.setRGB(1.5 * p[4], 1.02 * p[4], .5) : cc.setRGB(p[4] * rnd(.9, 1.1), p[4], p[4] * .9)); };
   out.trees = [inst(crown(low ? 70 : 210, low ? 1.35 : 1), lm, nr, setL), inst(crown(low ? 22 : 40, 2), lm, fr, setL)]; out.trees.push(inst(tree.near, tree.material, nr, setT), inst(tree.trunk, tree.material, fr, setT, false));
 
   // ---- Farolas
-  const L = []; for (let x = -540; x < 560; x += 27) L.push([x, 172.5], [x + 13, 206], [x + 6, 138.5]); for (let z = -170; z < 140; z += 25) L.push([119.5, z], [-120.5, z * .75 + 20]); for (let t = 0; t < 1; t += .11) L.push([lerp(-122, 74, t) - 9, lerp(-94, -195, t) + 5]); for (let x = -86; x < 100; x += 30) L.push([x, 134]);
-  const sL = (M, p, i) => M.setMatrixAt(i, mt.makeTranslation(p[0], 0, p[1])); inst(merge([new THREE.CylinderGeometry(.06, .11, 9, 9).translate(0, 4.5, 0), new THREE.CylinderGeometry(.16, .18, .9, 9).translate(0, .45, 0), G.box(1.5, .07, .08, 0, 9, 0)]), Std({ color: '#5a5e61', roughness: .45, metalness: .7 }), L, sL);
+  let L = []; for (let x = -540; x < 560; x += 27) L.push([x, 172.5], [x + 13, 206], [x + 6, 138.5]); for (let z = -170; z < 140; z += 25) L.push([119.5, z], [-120.5, z * .75 + 20]); for (let t = 0; t < 1; t += .11) L.push([lerp(-122, 74, t) - 9, lerp(-94, -195, t) + 5]); for (let x = -86; x < 100; x += 30) L.push([x, 134]);
+  L = completar(L, 'luz');
+  const sL = (M, p, i) => M.setMatrixAt(i, mt.makeRotationY(p[2] || 0).setPosition(p[0], 0, p[1])); inst(merge([new THREE.CylinderGeometry(.06, .11, 9, 9).translate(0, 4.5, 0), new THREE.CylinderGeometry(.16, .18, .9, 9).translate(0, .45, 0), G.box(1.5, .07, .08, 0, 9, 0)]), Std({ color: '#5a5e61', roughness: .45, metalness: .7 }), L, sL);
   out.bulb = new THREE.MeshBasicMaterial({ color: '#fff' }); inst(merge([G.box(.6, .08, .26, .7, 8.93, 0), G.box(.6, .08, .26, -.7, 8.93, 0)]), out.bulb, L, sL, false);
   const pool = tex(128, 128, (g, w) => { const q = g.createRadialGradient(64, 64, 0, 64, 64, 64); q.addColorStop(0, 'rgba(255,214,160,.9)'); q.addColorStop(.3, 'rgba(255,196,130,.42)'); q.addColorStop(1, 'rgba(255,180,110,0)'); g.fillStyle = q; g.fillRect(0, 0, w, w); }, { clamp: true });
   out.pool = new THREE.MeshBasicMaterial({ map: pool, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1 }); const pm = inst(new THREE.PlaneGeometry(25, 25).rotateX(-PI / 2).translate(0, .003, 0), out.pool, L, sL, false); pm.receiveShadow = false; pm.renderOrder = 2;
@@ -326,7 +354,8 @@ export function city({ low, zone, ground, coche, fach }) {
   const FL = ST.flatMap(p => [[1.75, 1.75, .5], [-1.75, 1.75, .1]].map(([a, b, r]) => [p[0] + a * cos(p[2]) + b * sin(p[2]), p[1] - a * sin(p[2]) + b * cos(p[2]), p[2] + r])); inst(new THREE.PlaneGeometry(1.7, 1.05, 14, 4).translate(.85, 4.2, 0), flagM, FL, (M, p, i) => put(M, i, p[0], 0, p[1], p[2])); inst(new THREE.CylinderGeometry(.02, .02, 2.6, 6).translate(0, 3.6, 0), chr, FL, (M, p, i) => put(M, i, p[0], 0, p[1], p[2]));
   out.stallBulb = new THREE.MeshBasicMaterial({ color: '#fff' }); inst(merge([-1, 0, 1].map(k => new THREE.SphereGeometry(.07, 8, 6).translate(k, 2.25, 0))), out.stallBulb, ST, (M, p, i) => put(M, i, p[0], 0, p[1], p[2]), false); const sp = inst(new THREE.PlaneGeometry(9, 9).rotateX(-PI / 2).translate(0, .003, 0), out.pool, ST, (M, p, i) => put(M, i, p[0], 0, p[1], 0), false); sp.receiveShadow = false; sp.renderOrder = 2;
   // Mobiliario: bolardos, papeleras, bancos
-  const bo = [], pa = [], be = [];
+  const bo = [], pa = [];
+  let be = [];
   for (let x = -100; x < 104; x += 2.6) {
     // Dejar libres los pasos de cebra.
     if (Math.abs(x + 60) > 2 && Math.abs(x - 30) > 2) bo.push([x, 138.8]);
@@ -344,6 +373,10 @@ export function city({ low, zone, ground, coche, fach }) {
     Std({ color: '#d3d5d0', roughness: .38, metalness: .36 }), bo, sL, false);
   for (let x = -96; x < 100; x += 24) pa.push([x, 133]);
   for (let x = -88; x < 90; x += 21) be.push([x, 131.6]);
+  be = completar(be, 'bancos');
+  const paradasBus = transporte(add);
+  out.rotulos.push(paradasBus.panel);
+  out.obstaculos = paradasBus.limites;
   const castIron = Std({ color: '#374340', roughness: .55, metalness: .38 });
   inst(merge([
     new THREE.CylinderGeometry(.24, .18, .8, 16, 1, true).translate(0, .4, 0),
@@ -367,7 +400,7 @@ export function city({ low, zone, ground, coche, fach }) {
   const zero = new THREE.Matrix4().makeScale(0, 0, 0), nearPeople = [];
   out.poblar = q => {
     Q = q;
-    pedestrians = crowd({ low, shops: LO, stalls: ST, lamps: L, trees: nr, benches: be, bins: pa }, q);
+    pedestrians = crowd({ low, shops: LO, stalls: ST, lamps: L.concat(paradasBus.limites), trees: nr, benches: be, bins: pa }, q);
     const { all } = pedestrians;
     SP = q.sprites(all.length);
     SP.count = all.length;
@@ -389,7 +422,7 @@ export function city({ low, zone, ground, coche, fach }) {
   };
   const stepL = (dt, me) => {
     if (!Q) return;
-    pedestrians.step(dt, me);
+    pedestrians.step(dt, me, out.eye);
     nearPeople.length = footShadows.mesh.count = 0;
     const maxD = Q.dist[2] ** 2, eye = out.eye;
     for (const p of pedestrians.all) {
