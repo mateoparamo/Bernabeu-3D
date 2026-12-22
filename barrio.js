@@ -3,6 +3,9 @@
 import * as THREE from 'three';
 import { tex, merge, grids } from './geo.js';
 
+// Una misma altura para la fachada, el tejado y el reflejo en el acero.
+export const alturaEdificio = e => e[6].height ?? 4.2 + (e[2] - 1) * 3.05;
+
 function random(seed) {
   return () => (seed = seed * 16807 % 2147483647) / 2147483647;
 }
@@ -12,10 +15,17 @@ function random(seed) {
 export function walls(segments) {
   const g = grids(segments);
   const blocks = new Float32Array(segments.length * 4 * 3);
-  segments.forEach(({ id, height, tower }, i) => {
-    for (let j = 0; j < 4; j++) blocks.set([id, height, tower], (i * 4 + j) * 3);
+  const paint = new Float32Array(blocks.length).fill(-1), color = new THREE.Color();
+  segments.forEach(({ id, height, tower, colour }, i) => {
+    if (colour) color.set(colour);
+    for (let j = 0; j < 4; j++) {
+      const start = (i * 4 + j) * 3;
+      blocks.set([id, height, tower], start);
+      if (colour) color.toArray(paint, start);
+    }
   });
   g.setAttribute('aBlock', new THREE.BufferAttribute(blocks, 3));
+  g.setAttribute('aPaint', new THREE.BufferAttribute(paint, 3));
   return g;
 }
 
@@ -28,10 +38,10 @@ export function facade([map, emissiveMap, normalMap, roughnessMap]) {
   });
   mat.onBeforeCompile = shader => {
     shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', '#include <common>\nattribute vec3 aBlock; varying vec4 vBlock;')
-      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvBlock = vec4(aBlock, position.y);');
+      .replace('#include <common>', '#include <common>\nattribute vec3 aBlock, aPaint; varying vec4 vBlock; varying vec3 vPaint;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvBlock = vec4(aBlock, position.y); vPaint = aPaint;');
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', '#include <common>\nvarying vec4 vBlock;')
+      .replace('#include <common>', '#include <common>\nvarying vec4 vBlock; varying vec3 vPaint;')
       .replace('#include <emissivemap_fragment>', `
         #include <emissivemap_fragment>
         vec2 bay = 8.0 * vMapUv;
@@ -42,6 +52,7 @@ export function facade([map, emissiveMap, normalMap, roughnessMap]) {
         float glazing = 1. - smoothstep(.19, .48, roughnessFactor);
         float fromRoof = vBlock.y - vBlock.w;
         vec3 paint = mix(vec3(.71,.74,.79), vec3(1.16,1.08,.96), finish);
+        if (vPaint.x >= 0.) paint = .27 + 1.22 * vPaint;
         diffuseColor.rgb *= mix(paint, vec3(1.), glazing);
         totalEmissiveRadiance *= .28 + 1.23 * lit;
 
@@ -54,12 +65,12 @@ export function facade([map, emissiveMap, normalMap, roughnessMap]) {
           if (vBlock.z < 1.5) {
             // Europa: vidrio frío y bandas metálicas.
             pane = smoothstep(.12-aa.y, .12+aa.y, min(slot.y, 1.-slot.y));
-            surround = vec3(.34,.38,.42);
+            surround = vPaint * .78;
           } else if (vBlock.z < 2.5) {
             // Picasso: montantes blancos continuos.
             float rib = abs(fract(bay.x * 2.) - .5);
             pane = 1. - smoothstep(.245-aa.x, .245+aa.x, rib);
-            surround = vec3(.78,.78,.74);
+            surround = vPaint * .78;
           } else {
             // Antigua torre del BBVA: franjas de acero patinado.
             pane = smoothstep(.21-aa.y, .21+aa.y, min(slot.y, 1.-slot.y));
@@ -197,7 +208,7 @@ export function roofMaterial() {
   return new THREE.MeshStandardMaterial({ map, vertexColors: true, roughness: .88, side: THREE.DoubleSide });
 }
 
-export function rooftop(outline, holes, height, roofs) {
+export function rooftop(outline, holes, height, roofs, roofColour) {
   const path = loop => loop.map(([x, z]) => new THREE.Vector2(x, -z));
   const shape = new THREE.Shape(path(outline));
   for (const hole of holes) shape.holes.push(new THREE.Path(path(hole)));
@@ -205,7 +216,7 @@ export function rooftop(outline, holes, height, roofs) {
   const { uv, position } = g.attributes;
   const [x0, z0] = outline[0], rand = random(Math.floor(2e6 + x0 * 431 + z0 * 773));
   const surfaces = ['#d3c7b9', '#ad9182', '#c48268', '#cbc3b7', '#adaca4'];
-  const color = new THREE.Color(surfaces[Math.floor(rand() * surfaces.length)]);
+  const color = new THREE.Color(roofColour || surfaces[Math.floor(rand() * surfaces.length)]);
   const colors = new Float32Array(position.count * 3);
   for (let i = 0; i < position.count; i++) {
     uv.setXY(i, position.getX(i) / 16, position.getZ(i) / 16);

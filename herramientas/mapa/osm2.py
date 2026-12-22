@@ -1,3 +1,5 @@
+# Paso ráster histórico. Genera el suelo y los árboles simulados.
+# Las huellas, plantas y alturas de zona.json proceden de edificios.py.
 import cv2,numpy as np,json,math,random
 random.seed(5); M=.6;H=1500; acc=np.load('acc.npy'); N=acc.shape[1]
 b,o,r,g=[(a>.5).astype(np.uint8) for a in acc]
@@ -21,14 +23,9 @@ for i in range(1,n):
     holes=[cv2.approxPolyDP(cs[k],2.2,True) for k in range(len(cs)) if hi[k][3]==big and cv2.contourArea(cs[k])*M*M>70]; holes=[q for q in holes if len(q)>2]
     cx,cz=X(ce[i][1]),Z(ce[i][0]); d=math.hypot(cx,cz)
     church=acc[1][int(ce[i][1]),int(ce[i][0])]>.5 and acc[0][int(ce[i][1]),int(ce[i][0])]>.5
-    if cx>150 and cz<-130 and A<520: fl=random.choice([2,2,3,3]) 
-    elif A<220: fl=random.choice([2,3,4])
-    elif cz<-330: fl=random.choice([4,5,6,7])
-    elif 100<cz<300: fl=random.choice([8,9,10,11])
-    else: fl=random.choice([7,7,8,8,9,9,10])
-    out.append(dict(p=P(poly),h=[P(q) for q in holes],f=fl,a=round(A),c=[round(cx),round(cz)],i=int(church)))
+    out.append(dict(p=P(poly),h=[P(q) for q in holes],a=round(A),c=[round(cx),round(cz)],i=int(church)))
 print(len(out),'edificios',sum(len(q['p']) for q in out),'vertices')
-for q in sorted(out,key=lambda q:-q['a'])[:45]: print(q['a'],q['c'],q['f'],q['i'],len(q['p']))
+for q in sorted(out,key=lambda q:-q['a'])[:45]: print(q['a'],q['c'],q['i'],len(q['p']))
 json.dump(out,open('ed.json','w'))
 # calles y verde -> distancias con signo
 ln=np.zeros((N,N),np.uint8)
@@ -54,9 +51,9 @@ for i,j in order:
     if gg and random.random()<.35: continue
     if Gs[i,j]>9: continue
     tr.append([round(x,1),round(z,1)]); cv2.circle(occ,(j,i),int((7.5 if gg else 8.5)/M),1,-1)
-print(len(tr),'arboles'); json.dump(dict(e=[[q['p'],q['h'],q['f'],q['i'],q['a'],q['c']] for q in out],t=tr),open('site/zona.json','w'),separators=(',',':'))
-import os;print(os.path.getsize('site/zona.json'),os.path.getsize('site/suelo.png'))
+print(len(tr),'arboles'); json.dump(tr, open('arboles.json','w'), separators=(',',':'))
+import os;print(os.path.getsize('arboles.json'),os.path.getsize('site/suelo.png'))
 v=np.full((N,N,3),235,np.uint8); v[gr>0]=(120,200,140); v[rd>0]=(110,110,110)
-for q in out: cv2.fillPoly(v,[np.array([[int((-p[1]+H/2)/M),int((p[0]+H/2)/M)] for p in q['p']])],(int(q['f']*18),130,220-q['f']*12))
+for q in out: cv2.fillPoly(v,[np.array([[int((-p[1]+H/2)/M),int((p[0]+H/2)/M)] for p in q['p']])],(135,130,124))
 for a,c2 in tr: cv2.circle(v,(int((-c2+H/2)/M),int((a+H/2)/M)),3,(30,110,30),-1)
 cv2.imwrite('vis2.png',v[400:2100,400:2100])

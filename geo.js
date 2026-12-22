@@ -1,25 +1,57 @@
 // Geometria y texturas compartidas. Unidades: metros. Y es la vertical.
 // X va de norte (-) a sur (+). La Castellana (oeste) queda en +Z.
 import * as THREE from 'three';
+import { planta } from './planta.js';
 export const { sin, cos, PI, abs, min, max, sqrt, floor, hypot } = Math;
 export const TAU = PI * 2, rnd = (() => { let s = 7; return (a = 1, b) => { s = (s * 16807) % 2147483647; const r = s / 2147483647; return b === undefined ? r * a : a + r * (b - a); }; })();
 export const pick = a => a[floor(rnd(a.length))], clamp = (v, a = 0, b = 1) => min(b, max(a, v)), lerp = (a, b, t) => a + (b - a) * t;
 export const smooth = (a, b, v) => { const t = clamp((v - a) / (b - a)); return t * t * (3 - 2 * t); };
 
-// ---- Superficie de la piel, la misma del modelo CAD
-export const HX = 114, HY = 104;
-// El lado este (Padre Damian) sobresale: contorno tomado de OpenStreetMap
-const hy = t => { let d = t - PI / 2; d = Math.atan2(sin(d), cos(d)); return HY + 1 + 27 * Math.exp(-((d / .42) ** 2)); };
-export const rad = t => 1 / Math.pow((cos(t) / HX) ** 4 + (sin(t) / hy(t)) ** 4, .25);
+// Planta de OSM centrada en el césped. Proyectamos los segmentos en rayos
+// y suavizamos a escala de unos 3 m para que el acero refleje de forma continua.
+// La tabla cíclica se comparte entre el modelo, la cámara y las colisiones.
+const M = 1024;
+const radios = (() => {
+  const bruto = new Float64Array(M);
+  for (let i = 0; i < M; i++) {
+    const t = TAU * i / M, x = cos(t), z = -sin(t);
+    for (let k = 0; k < planta.length; k++) {
+      const [a, b] = planta[k], [c, d] = planta[(k + 1) % planta.length];
+      const den = x * (d - b) - z * (c - a);
+      if (abs(den) < 1e-8) continue;
+      const s = (a * z - b * x) / den;
+      if (s >= 0 && s <= 1) bruto[i] = max(bruto[i], (a * d - b * c) / den);
+    }
+    if (!bruto[i]) throw new Error('Planta del estadio incompleta');
+  }
+  return bruto.map((_, i) => {
+    let r = 0, peso = 0;
+    for (let k = -12; k <= 12; k++) {
+      const w = Math.exp(-k * k / 32);
+      r += bruto[(i + k + M) % M] * w;
+      peso += w;
+    }
+    return r / peso;
+  });
+})();
+export function rad(t) {
+  const u = (t / TAU % 1 + 1) % 1 * M, i = floor(u);
+  return lerp(radios[i], radios[(i + 1) % M], u - i);
+}
 export const ang = t => t + 7 * PI / 180 * sin(4 * t);
 const west = t => (1 - sin(t)) / 2;
-const low = t => 11.5 - 3 * west(t), slot = t => 42.5 - 1.5 * west(t), lip = t => slot(t) + .35 + 2.75 * west(t) ** 1.5;
+// En sección sólo disponemos de referencias visuales. La abertura panorámica
+// y el vuelo del zócalo son aproximaciones independientes de la planta medida.
+const low = t => 11.5 - 3 * west(t) + 1.42 * sin(2 * t - .55) * cos(t);
+const slot = t => 42.5 - 1.5 * west(t) + 1.55 * sin(2 * t - .32) - .56 * cos(t);
+const lip = t => slot(t) + .45 + 2.85 * west(t) ** 1.5;
+
 const at = (t, r, y) => [r * cos(t), y, -r * sin(t)];
 export const lower = (t, s, o) => at(t, rad(t) * (1 - .095 * (1 - s) ** 2) - o, low(t) + s * (slot(t) - low(t)));
 export const upper = (t, s, o) => at(t, rad(t) * (.99 - .012 * s - .043 * s * s) - o, lip(t) + s * (51 - lip(t)));
 const holeR = t => 54.6 / Math.pow(cos(t) ** 16 + (sin(t) * 54.6 / 36.9) ** 16, 1 / 16);
 const rim = t => 55 + 2.5 * clamp((sin(t) ** 2 - .31) / .2);
-export const roof = (t, u, o) => at(t, (1 - u) * rad(t) * .935 + u * holeR(t), 51 + (rim(t) - 51) * (1 - (1 - u) ** 2) - o);
+export const roof = (t, u, o) => at(t, (1 - u) * rad(t) * .935 + u * holeR(t), 51 + (rim(t) - 51) * (1 - (1 - u) ** 3.4) - o);
 // La base se retranquea mas bajo la fachada de la Castellana
 export const hueco = t => 3.3 + 8 * Math.exp(-(((Math.atan2(sin(t + PI / 2), cos(t + PI / 2))) / .5) ** 4));
 export const base = (t, y, o) => at(t, rad(t) * .905 - hueco(t) - o, y);
@@ -98,13 +130,13 @@ export function speckle(g, w, h, n, a, dark = 0, light = 255, s = 1.5) { for (le
 export const panelTex = () => tex(1024, 512, (g, w, h) => {
   const nx = 16, ny = 16, cw = w / nx, ch = h / ny;
   for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
-    const v = rnd(231, 247); g.fillStyle = `rgb(${v},${v - 1},${v - 3})`; g.fillRect(i * cw, j * ch, cw, ch);
+    const v = rnd(237, 245); g.fillStyle = `rgb(${v},${v - 1},${v - 3})`; g.fillRect(i * cw, j * ch, cw, ch);
     for (let k = 0; k < 26; k++) { g.fillStyle = `rgba(${rnd() < .5 ? 0 : 255},${rnd() < .5 ? 0 : 255},${rnd() < .5 ? 20 : 235},${rnd(.05)})`; g.fillRect(i * cw + rnd(cw), j * ch, 1, ch); }
-    g.fillStyle = 'rgba(20,20,22,.48)'; g.fillRect(i * cw, j * ch, 1.6, ch);
+    g.fillStyle = 'rgba(20,20,22,.31)'; g.fillRect(i * cw, j * ch, .95, ch);
   }
 });
 // Rugosidad (canal verde) del acero: varia poco de panel a panel, con cepillado
-export const roughTex = () => tex(1024, 512, (g, w, h) => { const cw = w / 16, ch = h / 16; for (let j = 0; j < 16; j++) for (let i = 0; i < 16; i++) { const v = rnd(150, 214); g.fillStyle = `rgb(${v},${v},${v})`; g.fillRect(i * cw, j * ch, cw, ch); for (let k = 0; k < 40; k++) { const q = rnd() < .5 ? 0 : 255; g.fillStyle = `rgba(${q},${q},${q},${rnd(.08)})`; g.fillRect(i * cw, j * ch + rnd(ch), cw, 1); } g.fillStyle = '#fff'; g.fillRect(i * cw, j * ch, 1.6, ch); } }, { data: true });
+export const roughTex = () => tex(1024, 512, (g, w, h) => { const cw = w / 16, ch = h / 16; for (let j = 0; j < 16; j++) for (let i = 0; i < 16; i++) { const v = rnd(164, 198); g.fillStyle = `rgb(${v},${v},${v})`; g.fillRect(i * cw, j * ch, cw, ch); for (let k = 0; k < 40; k++) { const q = rnd() < .5 ? 0 : 255; g.fillStyle = `rgba(${q},${q},${q},${rnd(.08)})`; g.fillRect(i * cw, j * ch + rnd(ch), cw, 1); } g.fillStyle = '#fff'; g.fillRect(i * cw, j * ch, 1, ch); } }, { data: true });
 export const noiseTex = (base, a = .16, n = 30000, seams) => tex(512, 512, (g, w, h) => {
   g.fillStyle = base; g.fillRect(0, 0, w, h);
   for (let i = 0; i < 60; i++) { const r = rnd(20, 110), x = rnd(w), y = rnd(h), v = rnd() < .5 ? 0 : 255; for (const dx of [0, -w, w]) for (const dy of [0, -h, h]) { const q = g.createRadialGradient(x + dx, y + dy, 0, x + dx, y + dy, r); q.addColorStop(0, `rgba(${v},${v},${v},.05)`); q.addColorStop(1, `rgba(${v},${v},${v},0)`); g.fillStyle = q; g.fillRect(x + dx - r, y + dy - r, 2 * r, 2 * r); } }

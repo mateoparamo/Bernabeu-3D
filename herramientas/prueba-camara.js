@@ -39,6 +39,15 @@ export function probarCamara() {
     sim(36);
     keys.clear();
     comprobar(c.pos.y < arranque.y && c.pos.distanceTo(arranque) > 1, 'Fallo en el descenso');
+    const lugares = [...document.querySelectorAll('[data-lugar]')];
+    comprobar(lugares.length === 4, 'Faltan fachadas');
+    for (const lugar of lugares) {
+      pulsar('#objetivo');
+      lugar.click();
+      comprobar(c.mode === 'libre' && document.querySelector('#camaras').hidden, 'Menú de cámara');
+      comprobar(Math.hypot(c.pos.x, c.pos.z) > 160 && c.pos.y > 0, 'Posición exterior');
+      comprobar(!Y.group.visible && Y.p.equals(origen) && E.reserva === asiento, 'Se perdió la butaca');
+    }
     pulsar('#pista');
     pulsar('#seguir');
     comprobar(document.querySelector('#seguir').getAttribute('aria-pressed') === 'true', 'Fallo del seguimiento');
@@ -47,7 +56,7 @@ export function probarCamara() {
     comprobar(c.mode === 'pie' && Y.fp && Y.sit && Y.p.equals(origen), 'Error al volver al asiento');
     pulsar('[data-modo=tercera]');
     comprobar(Y.group.visible && Y.sit && !Y.fp, 'No se ve al personaje en su asiento');
-    return { camaras: 3, gestos: document.querySelectorAll('[data-gesto]').length, asiento: true };
+    return { camaras: 3, fachadas: lugares.length, gestos: document.querySelectorAll('[data-gesto]').length, asiento: true };
   } finally {
     keys.clear();
     pulsar('[data-v=aerea]');

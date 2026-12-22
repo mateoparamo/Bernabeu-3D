@@ -92,7 +92,9 @@ export function crowd({ low, shops, stalls, lamps, trees, benches, bins }, Q) {
   });
   const open = (x, z) => {
     if (z < -95 - (x + 122) * .515 || (abs(x - 30) < 3.2 && z > 0 && z < 104)) return false;
-    if (hypot(x + 17, z - 138) < 3 || hypot(abs(x) - 81.6, z - 77) < 14.3 || hypot(abs(x) - 82, z + 76) < 11.4) return false;
+    // Reservar espacio tanto al visitante como a su cámara al llegar a Calle.
+    if (hypot(x + 17, z - 134) < 2.4 || hypot(x + 19, z - 136.5) < 2) return false;
+    if (hypot(abs(x) - 81.6, z - 77) < 14.3) return false;
     const [a, , b] = base(atan2(-z, x), 0, -2);
     return x * x + z * z > a * a + b * b &&
       !gates.some(g => (x - g.x) ** 2 + (z - g.z) ** 2 < 53) &&

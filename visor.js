@@ -69,7 +69,7 @@ export function visor({ zoom, north, sound }) {
     $('#hora').value = btn.dataset.h;
     $('#hora').dispatchEvent(new Event('input'));
   };
-  for (const btn of document.querySelectorAll('[data-v],[data-modo],#captura,#techo,#campo,#play,#mapa')) btn.addEventListener('click', () => abrir(null));
+  for (const btn of document.querySelectorAll('[data-v],[data-modo],[data-lugar],#captura,#techo,#campo,#play,#mapa')) btn.addEventListener('click', () => abrir(null));
   $('#norte').onclick = north;
   $('#acercar').onclick = () => zoom(.83);
   $('#alejar').onclick = () => zoom(1/.83);

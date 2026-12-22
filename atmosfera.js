@@ -1,5 +1,7 @@
 // Posición solar de referencia en el equinoccio de marzo. Hora peninsular CET.
-// El plano del juego aproxima sur con +X y oeste con +Z.
+// El eje del campo está girado respecto al meridiano.
+import { giro } from './planta.js';
+import { alturaEdificio } from './barrio.js';
 import * as THREE from 'three';
 import { PI, sin, cos, lerp } from './geo.js';
 
@@ -10,7 +12,10 @@ export function solMadrid(h) {
   // Declinación ~0°. Corrección por longitud y ecuación del tiempo (~−7,5 min).
   const solar = minutosMadrid(h) - 60 + 4 * lon - 7.5;
   const H = (solar / 4 - 180) * rad;
-  return new THREE.Vector3(sin(lat) * cos(H), cos(lat) * cos(H), sin(H));
+  const sur = sin(lat) * cos(H), oeste = sin(H);
+  return new THREE.Vector3(
+    sur * cos(giro) + oeste * sin(giro), cos(lat) * cos(H), oeste * cos(giro) - sur * sin(giro)
+  );
 }
 
 // Una misma bóveda para el fondo visible y los reflejos prefiltrados del metal.
@@ -103,11 +108,10 @@ export function sky() {
 // Entorno simplificado para el acero. Se dibuja sólo al calcular los
 // reflejos de una hora nueva. Las fachadas usan los contornos del mapa,
 // las mismas alturas del barrio y una altura de observación de 19 metros.
-export function reflejosUrbanos(zone, torres, cielo) {
+export function reflejosUrbanos(zone, cielo) {
   const pos = [], uv = [], indices = [];
-  for (const [planta, , pisos, , , [x,z]] of zone.e) {
-    const torre = torres.find(([a,b]) => a === x && b === z);
-    const alto = torre?.[2] ?? 4.2 + (pisos - 1) * 3.05;
+  for (const edificio of zone.e) {
+    const planta = edificio[0], alto = alturaEdificio(edificio);
     for (let i = 0; i < planta.length; i++) {
       const [a,b] = planta[i], [c,d] = planta[(i+1) % planta.length];
       const ancho = Math.hypot(c-a,d-b);

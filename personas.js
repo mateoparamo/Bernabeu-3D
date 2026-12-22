@@ -42,6 +42,81 @@ export function skin(A, pose, arr, o) {
 }
 let numT; const digits = () => { if (numT) return numT; const c = document.createElement('canvas'); c.width = 2048; c.height = 256; const g = c.getContext('2d'); g.fillStyle = '#000'; g.fillRect(0, 0, 2048, 256); g.fillStyle = '#fff'; g.textAlign = 'center'; g.font = '700 118px Outfit,Arial,sans-serif'; for (let i = 0; i < 32; i++) if (i) g.fillText(String(i), (i % 16) * 128 + 64, (i >> 4) * 128 + 106, 112); numT = new THREE.CanvasTexture(c); numT.anisotropy = 8; numT.flipY = false; return numT; };
 export const uTP = { value: 0 };
+// Solo se anima la expresión en los cuerpos de primer plano. Los párpados
+// rodean dos esferas con su propio recorte en el atlas de Rocketbox.
+const expresion = `
+  uniform float uParpado;
+  uniform vec4 uHabla;
+  uniform float uAnima;
+  float identidad() {
+    return fract(abs(aC.a)*.41357 + aC.b*.39*step(0.,aC.a) + uParpado*9.);
+  }
+  bool globo() {
+    return uv.x>.598 && uv.x<.667 && uv.y>.535 && uv.y<.625
+        && abs(position.y-uParpado)<.024 && abs(position.x)<.06;
+  }
+  vec3 expresion() {
+    vec3 dp=vec3(0.);
+    if(position.y<.91) return dp;
+    float id=identidad();
+    float respiracion=sin(uTP*(1.27+.54*id)+id*51.);
+    dp.y=.0027*respiracion*smoothstep(.91,1.4,position.y);
+    if(position.y<1.53) {
+      float pecho=smoothstep(.97,1.28,position.y)*(1.-smoothstep(1.37,1.53,position.y));
+      dp.z-=.0038*respiracion*pecho*(1.-smoothstep(.16,.27,abs(position.x)));
+    }
+    if(aJ.x!=5. || uv.x<.5) return dp;
+    float eje=abs(uv.x-.75);
+    if(abs(position.y-uParpado)<.024 && abs(position.x)<.06) {
+      // Cierre rápido y reapertura más lenta. Dos intervalos diferentes
+      // en cada ciclo evitan que los vecinos pestañeen al mismo tiempo.
+      float periodo=6.3+4.*id;
+      float t=mod(uTP+id*57.,periodo);
+      float b=periodo*(.34+.3*fract(id*37.));
+      if(t>=b) t-=b;
+      float parpadeo=smoothstep(.0,.076,t)*(1.-smoothstep(.106,.237,t));
+      if(globo()) dp.z+=.0018*parpadeo;
+      else {
+        float lado=abs(eje-.034);
+        float borde=1.-smoothstep(.008,.015,abs(uv.y-.1775));
+        float k=parpadeo*borde*(1.-smoothstep(.009,.017,lado));
+        float linea=uParpado+6.22*lado*lado;
+        dp.y+=(linea-position.y)*k*1.025;
+        dp.z-=.00135*k;
+      }
+    }
+    // Ligera elevación de comisuras y mejillas al hablar, reír o animar.
+    if(eje<.085 && uv.y>.125 && uv.y<.31) {
+      float habla=step(uHabla.x,aA.x)-step(uHabla.y,aA.x);
+      float risa=step(uHabla.z,aA.x)-step(uHabla.w,aA.x);
+      float sonrisa=.12+.21*id+.1*sin(uTP*1.71+id*52.)
+                  +.54*risa+.18*habla+.43*step(uAnima,aA.x);
+      vec2 boca=vec2(eje-.023,uv.y-.253);
+      float comisura=1.-smoothstep(.004,.029,length(boca));
+      float mejilla=1.-smoothstep(.01,.04,length(boca-vec2(.02,-.04)));
+      float labio=(1.-smoothstep(.011,.026,eje))*smoothstep(.251,.259,uv.y)
+                 *(1.-smoothstep(.264,.297,uv.y));
+      float voz=(habla+risa)*(.54+.29*sin(uTP*24.+id*31.)+.17*sin(uTP*33.+id*51.));
+      dp.y+=sonrisa*(.0042*comisura+.0014*mejilla)-.0023*labio*voz;
+      dp.x+=.0019*sonrisa*comisura*clamp(position.x*95.,-1.,1.);
+      dp.z-=.0009*sonrisa*mejilla;
+    }
+    return dp;
+  }
+`;
+
+const mirada = `
+  if(globo()) {
+    // Las dos pupilas fijan el mismo objetivo entre movimientos sacádicos.
+    float id=identidad();
+    float t=uTP*(.44+.37*id)+71.*id;
+    float f=floor(t);
+    vec2 a=fract(f*vec2(.38197,.681)+id*53.);
+    vec2 b=fract(a+vec2(.38197,.681));
+    vec2 destino=mix(a,b,smoothstep(.0,.055,fract(t)))-.5;
+    vMapUv+=destino*vec2(.0054,.0042);
+  }
+`;
 // Coordenadas en reposo. El estampado sigue el tejido durante la animación.
 // La derivada de cada franja limita el contraste al alejar la cámara.
 const uniforme = `
@@ -100,9 +175,9 @@ const uniforme = `
 // y mechones con transparencia. En el cuerpo, alfa 205 indica tela teñible.
 const pigmentos = `
   vec3 mezclaPelo(vec3 colorBase, float tono, float canas) {
-    vec3 reflejo=mix(vec3(.48,.39,.33),vec3(1.34,1.12,.96),tono);
-    vec3 gris=vec3(dot(colorBase,vec3(.21,.72,.07))*.76+.067);
-    return mix(colorBase*reflejo,gris,canas*.77);
+    vec3 reflejo=mix(vec3(.46,.43,.39),vec3(1.47,1.15,.88),tono);
+    vec3 gris=vec3(dot(colorBase,vec3(.21,.72,.07))*.93+.041);
+    return mix(colorBase*reflejo,gris,canas*.59);
   }
 `;
 const superficie = `
@@ -113,11 +188,18 @@ const superficie = `
   float tela = cuerpo * (1.-smoothstep(.85,.96,muestra.a));
   float calzado = cuerpo * (1.-smoothstep(.085,.15,vRest.y));
   float lum = dot(muestra.rgb,vec3(.21,.72,.07));
-  float piel = smoothstep(.008,.075,muestra.r-muestra.b) * smoothstep(.006,.065,lum);
-  piel *= (1.-tarjetas)*(1.-tela)*(1.-calzado);
-  float pelo = max(tarjetas, cara*(1.-smoothstep(.026,.105,lum)) * step(vMapUv.y,.31));
+  // Algunos peinados reparten la coleta entre una zona opaca del atlas
+  // (junto al ojo) y mechones con alfa. Hay que teñir los dos por igual.
+  float lateral=abs(vMapUv.x-.75);
+  float coleta=step(.685,vMapUv.x)*step(.375,vMapUv.y)*step(.077,vRest.z);
+  float sienes=smoothstep(.062,.102,lateral);
+  float frente=1.-smoothstep(.064,.101,vMapUv.y);
+  float nuca=smoothstep(.135,.177,lateral)*(1.-smoothstep(.189,.32,vMapUv.y));
+  float bordePelo=max(frente,sienes*(1.-smoothstep(.119,.192,vMapUv.y)));
+  float pelo=max(tarjetas, cara*max(coleta,max(nuca,bordePelo)));
   float ojo = cara*(1.-smoothstep(.82,1.,length((vMapUv-vec2(.632,.583))*vec2(31.,26.))));
-  piel *= (1.-ojo)*(1.-pelo);
+  float piel = smoothstep(.006,.058,muestra.r-muestra.b) * smoothstep(.004,.045,lum);
+  piel *= (1.-tela)*(1.-calzado)*(1.-ojo)*(1.-pelo);
 
   vec3 tejido = vC.rgb * muestra.rgb * 1.34;
   #if defined(EQUIPACION) || defined(AFICION)
@@ -143,11 +225,8 @@ const superficie = `
   float activo = step(.0001,individuo);
   float tinte = fract(individuo*13.7);
   float canas = smoothstep(.83,.99,fract(individuo*29.31));
-  float sienes = max(smoothstep(.062,.12,abs(vMapUv.x-.75)),
-                     1.-smoothstep(.056,.097,vMapUv.y));
-  float cabello = max(pelo,cara*sienes*(1.-smoothstep(.13,.185,vMapUv.y)));
   vec3 mechon = mezclaPelo(albedo,tinte,canas);
-  albedo = mix(albedo,mechon,cabello*activo);
+  albedo = mix(albedo,mechon,pelo*activo);
 
   // Variacion ligera del tejido original y del lavado del pantalon.
   float pantalon = cuerpo * (1.-smoothstep(.78,.97,vRest.y)) * (1.-calzado);
@@ -155,18 +234,36 @@ const superficie = `
   float fibra = fract(individuo*63.1)-.5;
   albedo *= 1. + activo * (pantalon*vec3(.57,.53,.42)*fibra +
              abrigo*vec3(.23,.18,.27)*(fract(individuo*3.4)-.5));
-  // Franja tejida en algunas camisetas. fwidth evita parpadeos lejanos.
-  float nivel = vRest.y + .052*abs(vRest.x);
+  // En las prendas de calle se conservan pliegues, costuras y botones
+  // del original al cambiar la tonalidad de la fibra.
+  float lavado=fract(individuo*117.3);
+  vec3 pigmento=mix(vec3(.52,.75,1.),vec3(1.06,.68,.48),lavado);
+  pigmento=mix(pigmento,vec3(.79,.58,1.),step(.82,lavado));
+  albedo*=mix(vec3(1.),pigmento,abrigo*(1.-tela)*activo*.88);
+  // Distintos acabados en camisetas de la grada según cada aficionado.
+  // fwidth evita el parpadeo de las franjas finas al alejar la cámara.
+  float modelo=fract(individuo*7.37);
+  float nivel = vRest.y + .052*abs(vRest.x) + .084*fibra;
   float borde = max(.003, fwidth(nivel));
-  float banda = 1.-smoothstep(.025,.025+borde,abs(nivel-1.29));
-  albedo *= 1. - banda*tela*step(.76,individuo)*vec3(.32,.33,.14);
+  float banda = 1.-smoothstep(.014,.014+borde,abs(nivel-1.29));
+  float filete = 1.-smoothstep(.003,.003+borde,abs(nivel-1.263));
+  float detalle=max(banda,filete)*step(.79,modelo);
+  float raya=abs(fract(vRest.x*18.)-.5);
+  float px=max(.025,18.*fwidth(vRest.x));
+  float lista=(1.-smoothstep(.027,.027+px,raya))*.05/px;
+  detalle+=.26*lista*step(.63,modelo)*(1.-step(.79,modelo));
+  vec3 hilo=mix(vec3(.47,.52,.24),vec3(.24,.38,.54),lavado);
+  albedo *= 1. - detalle*tela*hilo;
 
   // Enrojecimiento sobre los pomulos y mas oclusion alrededor del ojo.
   vec2 mejilla = vec2(abs(vMapUv.x-.75)-.046,vMapUv.y-.211);
   float rubor = 1.-smoothstep(.009,.051,length(mejilla));
   albedo *= 1. + cara*piel*rubor*vec3(.073,-.032,-.023);
   albedo *= 1. + activo*piel*(fract(individuo*19.3)-.5)*vec3(.24,.28,.3);
-  albedo *= 1. - ojo*.31*smoothstep(.005,.025,.584-vMapUv.y);
+  vec2 cuenca=vec2(lateral-.034,vMapUv.y-.177);
+  float sombraOjo=1.-smoothstep(.008,.026,length(cuenca*vec2(1.,1.43)));
+  albedo *= 1. - .14*piel*cara*sombraOjo;
+  albedo *= 1. - ojo*(.11+.30*smoothstep(.0,.015,.583-vMapUv.y));
   // Oclusion en la suela y bajo el menton.
   albedo *= mix(.53,1.,smoothstep(.012,.097,vRest.y));
   float bajoBarbilla = smoothstep(.293,.351,vMapUv.y) * (1.-smoothstep(.355,.434,vMapUv.y));
@@ -178,15 +275,19 @@ const acabados = `
   #include <roughnessmap_fragment>
   roughnessFactor = mix(roughnessFactor, .71 + .05*cerca*punto, tela);
   roughnessFactor = mix(roughnessFactor, .48, calzado);
-  roughnessFactor = mix(roughnessFactor, .56 + .09*(1.-lum), pelo);
-  roughnessFactor = mix(roughnessFactor, .55 + .07*(1.-lum), piel);
-  roughnessFactor = mix(roughnessFactor, .24, ojo);
+  roughnessFactor = mix(roughnessFactor, .59 + .13*(1.-lum), pelo);
+  roughnessFactor = mix(roughnessFactor, .59 + .13*(1.-lum), piel);
+  roughnessFactor = mix(roughnessFactor, .26, ojo);
 `;
 
 // modo: 'bucle' (todas las animaciones en la textura) o 'vivo' (una fila por personaje, reescrita en cada fotograma)
 export function bodyMaterial(A, tex, { interp = true, o = {} } = {}) {
   const futbol = A.id.startsWith('fut');
   const aficion = !futbol && A.tinte && tex.image.height === 1;
+  const cerca = interp || futbol || tex.image.height === 1;
+  const filas = A.b?.rows;
+  const inicio = clip => filas?.[clip]?.[0] ?? 100000;
+  const habla = new THREE.Vector4(inicio('habla'),inicio('escucha'),inicio('rie'),inicio('movil'));
   const m = new THREE.MeshStandardMaterial({
     map: A.map, normalMap: A.nor, roughness: .82, alphaTest: .38,
     side: THREE.DoubleSide, normalScale: new THREE.Vector2(.88, -.88), ...o
@@ -198,6 +299,7 @@ export function bodyMaterial(A, tex, { interp = true, o = {} } = {}) {
   const skinV = `
     uniform vec3 uCabeza;
     attribute vec4 aJ, aW; attribute vec4 aA; attribute vec4 aC; uniform sampler2D uB; uniform float uTP; varying vec3 vRest; flat varying vec4 vC;
+    ${cerca ? expresion : ''}
     vec4 hueso(int i, int r){ return texelFetch(uB, ivec2(i, r), 0); }
     mat4 pose(){ float f = aA.z>0. ? mod(uTP*aA.z+aA.w, aA.y) : 0.; int r0=int(aA.x+floor(f)); ${interp ? 'int r1=int(aA.x+mod(floor(f)+1., max(aA.y,1.))); float k=fract(f);' : ''} vec4 a=vec4(0.), b=vec4(0.), c=vec4(0.);
       for(int i=0;i<4;i++){ float w=aW[i]; if(w<=0.) continue; int j=int(aJ[i]+.5)*3; ${interp ? 'a+=w*mix(hueso(j,r0),hueso(j,r1),k); b+=w*mix(hueso(j+1,r0),hueso(j+1,r1),k); c+=w*mix(hueso(j+2,r0),hueso(j+2,r1),k);' : 'a+=w*hueso(j,r0); b+=w*hueso(j+1,r0); c+=w*hueso(j+2,r0);'} }
@@ -207,9 +309,14 @@ export function bodyMaterial(A, tex, { interp = true, o = {} } = {}) {
       if(aC.a<0. && aJ.x==5.) {
         float grupo=-aC.a;
         float peso=smoothstep(.45,1.,aW.x);
-        float giro=(.12*sin(1.13*uTP+grupo*89.)+.09*sin(.61*uTP+grupo*157.))*peso;
+        float atencion=smoothstep(.15,.83,sin(.73*uTP+grupo*29.));
+        float giro=(.07*sin(1.13*uTP+grupo*89.)+.16*atencion*sin(.57*uTP+grupo*157.))*peso;
         float cG=cos(giro), sG=sin(giro);
         mat3 rot=mat3(cG,0.,-sG,0.,1.,0.,sG,0.,cG);
+        float ancho=1.+peso*(fract(grupo*47.)-.5)*.081;
+        // Todos los componentes del cráneo, incluidos pelo y ojos, siguen
+        // el mismo giro y anchura para cada individuo.
+        rot[0]*=ancho;
         vec3 centro=uCabeza-vec3(0.,.095,0.);
         mat4 ajuste=mat4(rot);
         ajuste[3].xyz=centro-rot*centro;
@@ -222,9 +329,16 @@ export function bodyMaterial(A, tex, { interp = true, o = {} } = {}) {
     s.uniforms.uB = { value: tex };
     s.uniforms.uCabeza = { value: cabeza };
     s.uniforms.uTP = uTP;
+    if (cerca) {
+      s.uniforms.uParpado = { value: A.g==='f' ? 1.6087 : 1.6815 };
+      s.uniforms.uHabla = { value: habla };
+      s.uniforms.uAnima = { value: inicio('aplaude') };
+      if (!profundidad) s.vertexShader = s.vertexShader.replace('#include <uv_vertex>', '#include <uv_vertex>\n'+mirada);
+    }
     const pose = profundidad ? 'mat4 PM=pose();' : '';
     s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\n' + skinV)
-      .replace('#include <begin_vertex>', pose + 'vec3 transformed=(PM*vec4(position,1.)).xyz;');
+      .replace('#include <begin_vertex>', pose + 'vec3 transformed=(PM*vec4(position,1.)).xyz;'
+        + (cerca ? 'transformed+=mat3(PM)*expresion();' : ''));
   }
   m.onBeforeCompile = s => {
     inj(s, false);
@@ -240,7 +354,7 @@ export function bodyMaterial(A, tex, { interp = true, o = {} } = {}) {
           vec3 radio = position-uCabeza;
           radio.y *= .73;
           vec3 radial = radio * inversesqrt(max(dot(radio,radio),.000001));
-          nPersona = mix(normal,radial,.82);
+          nPersona = mix(normal,radial,.90);
         }
         vec3 objectNormal = mat3(PM)*nPersona;`);
     s.fragmentShader = s.fragmentShader
@@ -250,23 +364,30 @@ export function bodyMaterial(A, tex, { interp = true, o = {} } = {}) {
       // Three ya invierte la normal del reverso. Solo los mechones llevan
       // una normal radial común a ambas caras, incluso al mover la cabeza.
       .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
-        normal = normalize(mix(normal, nonPerturbedNormal, .27*piel));
+        normal = normalize(mix(normal, nonPerturbedNormal, .36*piel+.64*ojo));
         if(tarjetas > .5) normal = nonPerturbedNormal * faceDirection;`)
       .replace('#include <lights_fragment_end>', `#include <lights_fragment_end>
         float rasante = 1. - saturate(dot(normal,geometryViewDir));
         vec3 rebote = reflectedLight.indirectDiffuse;
-        reflectedLight.indirectDiffuse += rebote * piel * vec3(.16,.075,.046) * rasante;
-        reflectedLight.indirectSpecular *= 1. - .27 * piel;
-        reflectedLight.indirectSpecular += rebote * (.24*pelo + .08*tela) * rasante * rasante;`);
+        // La luz de los focos o del cielo tiñe tejidos y siluetas. En piel
+        // mate el reflejo es más difuso y se calienta a contraluz.
+        float orejas=1.-smoothstep(.012,.036,length(vec2(lateral-.124,vMapUv.y-.215)));
+        float translucido=rasante*(.19+orejas*.28);
+        reflectedLight.indirectDiffuse += rebote*piel*vec3(1.,.51,.34)*translucido;
+        reflectedLight.indirectSpecular *= 1.-.41*piel-.27*pelo-.15*tela;
+        reflectedLight.directSpecular *= 1.-.35*piel-.18*pelo-.18*tela;
+        float pelusa=.07*(abrigo+pantalon)+.11*tela;
+        vec3 luz=rebote+.32*reflectedLight.directDiffuse;
+        reflectedLight.indirectSpecular += luz*(.31*pelo+pelusa)*rasante*rasante;`);
   };
-  m.customProgramCacheKey = () => 'persona3-' + variante + '-' + interp;
+  m.customProgramCacheKey = () => 'persona4-' + variante + '-' + interp + '-' + cerca;
   // El recorte alfa de las tarjetas de pelo debe proyectar su silueta real.
   // Los píxeles de tela (205/255) siempre superan el umbral.
   const d = new THREE.MeshDepthMaterial({
     depthPacking: THREE.RGBADepthPacking, map: A.map, alphaTest: m.alphaTest, side: m.side
   });
   d.onBeforeCompile = s => inj(s, true);
-  d.customProgramCacheKey = () => 'personaD3-' + interp;
+  d.customProgramCacheKey = () => 'personaD4-' + interp + '-' + cerca;
   m.userData.depth = d;
   return m;
 }

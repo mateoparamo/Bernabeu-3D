@@ -1,8 +1,8 @@
 // El estadio: piel de acero, cubierta movil, graderio, campo por bandejas y videomarcador.
 import * as THREE from 'three';
 import * as G from './geo.js';
-import { proyectores, cristaleras } from './iluminacion.js';
-import { cubierta } from './cubierta.js';
+import { proyectores, cristaleras, halo } from './iluminacion.js';
+import { cubierta, estructuraCubierta } from './cubierta.js';
 import { hormigon, tubo, tunel } from './interior.js';
 import { piel, nombre } from './fachada.js';
 import { cesped, sombrasDePartido, marcador, butaca, escaleras } from './cancha.js';
@@ -132,8 +132,8 @@ export function stadium({ low }) {
     add(merge(dr), drumM);
     const lt = tex(256, 256, (g, w, h) => { g.fillStyle = '#fff'; g.font = '700 250px ' + FONT; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(sx > 0 ? 'B' : 'C', w / 2, h / 2 + 14); }, { clamp: true });
     const L = add(grids([{ nu: 12, nv: 1, f: (u, v) => { const a = PI / 2 + (.5 - u) * .4; return [sx * 81.6 + cos(a) * 13.25, 1.6 + v * 5.3, 77 + sin(a) * 13.25]; } }]), new THREE.MeshStandardMaterial({ map: lt, alphaTest: .4, side: D, roughness: .5, emissive: '#fff', emissiveMap: lt, emissiveIntensity: 0 }), S, false); (out.signs ??= []).push(L.material);
-    // Torres helicoidales del lado este
-    const hx = [], C = [sx * 82, -76];
+    // El núcleo noreste se retranquea con la esquina de Padre Damián.
+    const hx = [], C = sx < 0 ? [-81.2, -75.2] : [82, -76];
     hx.push({ nu: 40, nv: 1, f: (u, v) => [C[0] + cos(u * TAU) * 5.3, v * 11, C[1] + sin(u * TAU) * 5.3] });
     for (const [r0, y0, r1, y1] of [[9.5, 0, 9.5, 1.5], [9.25, 1.5, 9.25, .3], [5, .3, 9.4, .3], [5, 0, 9.5, 0]]) hx.push({ nu: 130, nv: 1, f: (u, v) => { const a = u * TAU * 2.6, r = lerp(r0, r1, v); return [C[0] + cos(a) * r, lerp(y0, y1, v) + u * 2.6 * 3.5, C[1] + sin(a) * r]; } });
     add(grids(hx), Std({ color: '#c9c3b7', roughness: .9, side: D }));
@@ -142,11 +142,7 @@ export function stadium({ low }) {
   cubierta(add, out, low);
 
   // ---- Estructura vista desde dentro
-  const tr = [], truss = (a, b, n, y0, y1, w) => { const P = (k, y) => [lerp(a[0], b[0], k / n), y, lerp(a[1], b[1], k / n)]; tr.push(beam(P(0, y0), P(n, y0), w), beam(P(0, y1), P(n, y1), w)); for (let k = 0; k < n; k++) tr.push(beam(P(k, k % 2 ? y1 : y0), P(k + 1, k % 2 ? y0 : y1), w * .6), beam(P(k, y0), P(k, y1), w * .5)); };
-  for (const x of [-72, 72]) for (const o of [-.9, .9]) truss([x + o, -88], [x + o, 88], 20, 45.9, 50.2, .55);
-  for (const z of [-70, -38.2, 38.2, 70]) for (const o of [-.8, .8]) truss([-71, z + o], [71, z + o], 18, 46.4, 50.4, .5);
-  for (let k = 0; k < 14; k++) { const x = -65 + k * 10; for (const s of [-1, 1]) truss([x, s * 39], [x, s * 88], 7, 47.2, 50, .28); }
-  add(merge(tr), inMat({ color: '#d8dbde', roughness: .55, envMapIntensity: .7 }), inside);
+  estructuraCubierta(add, inside, inMat, low);
   const cols = [], CB = []; for (const x of [-72, 72]) for (const z of [-87, 87]) cols.push(box(2.4, 29, .8, x, 31.4, z));
 
   // ---- Graderio
@@ -169,7 +165,11 @@ export function stadium({ low }) {
     }
     const top = t.y + (t.n - 1) * t.r, e = t.d + t.n * t.t;
     st.push({ nu: NL, nv: 1, f: (u, v) => R(u, lerp(t.d + 1.5, e, v), lerp(t.y - 1.5, top - 1.5, v)), uv: uvr(Math.hypot(e - t.d - 1.5, top - t.y)), c: (u, v) => lerp(.7, .3, v) });
-    st.push({ nu: NL, nv: 1, f: (u, v) => R(u, e, lerp(top - 1.5, top + (i === 3 ? 6.5 : 3), v)), uv: uvr(i === 3 ? 8 : 4.5), c: () => .55 });
+    const altura = i === 3 ? 2.45 : 3;
+    st.push({ nu: NL, nv: 1, f: (u, v) => R(u, e, lerp(top - 1.5, top + altura, v)), uv: uvr(altura + 1.5), c: () => .55 });
+    // Sobre la última fila el muro se recoge bajo la curvatura de la cubierta.
+    if (i === 3) st.push({ nu: NL, nv: 1, f: (u, v) => R(u, e - 5 * v, top + altura + v * (6.5 - altura)),
+      uv: uvr(6.43), c: (u, v) => .55 - v * .29 });
     if (!i) st.push({ nu: NL, nv: 1, f: (u, v) => R(u, 0, v * 1.75), uv: uvr(1.75), c: () => .9 });
   });
   conc.onBeforeCompile = s => { out.door(s); s.fragmentShader = s.fragmentShader.replace('vWp.y<(vWp.z>82.?3.1:13.)', 'vWp.y<10.9&&vWp.y>8.3'); }; const stand = add(grids(st), conc, inside); out.stands.push(stand); add(merge(cols), inMat({ color: '#8b8a87', roughness: .95 }), inside);
@@ -289,54 +289,8 @@ export function stadium({ low }) {
   const pantalla = marcador(FONT);
   out.score = (minutos, segundos, local = 0, visitante = 0) =>
     pantalla.actualizar(minutos, segundos, local, visitante, partidoActivo);
-  const vm = out.video = new THREE.MeshBasicMaterial({ map: pantalla.mapa }), vb = { nu: NL, nv: 1 };
-  const VR = (u, y, o) => { const i = Math.round(u * NL), [cx, cz, nx, nz] = G.loop[i], fx = cx / 53.5, fz = cz / 35.5; return [fx * 41 + nx * (16 - o), y, fz * 29 + nz * (16 - o)]; };
-  // Medidas del club: 6,5 m de alto en laterales y esquinas, 11 m en los fondos, inclinado 8 grados
-  const VH_ = i => abs(G.loop[i % NL][2]) > .999 ? 11 : 6.5, top = 45.9, tan8 = Math.tan(8 * PI / 180);
-  const vy = (u, v) => top - VH_(Math.round(u * NL)) * (1 - v), vo = (u, v) => VH_(Math.round(u * NL)) * v * tan8;
-  // Una imagen en cada fondo y dos en cada lateral. Las divisiones del
-  // anillo coinciden con la geometría de G.loop, incluidas las esquinas.
-  const caras = [];
-  const tramo = i => {
-    const a = G.loop[i], b = G.loop[i + 1];
-    return abs(a[2] * b[2]) > .999 ? 1 : abs(a[3] * b[3]) > .999 ? 2 : 0;
-  };
-  for (let i = 0; i < NL;) {
-    const rep = tramo(i);
-    let fin = i + 1;
-    while (fin < NL && tramo(fin) === rep) fin++;
-    const paso = (fin - i) / max(1, rep);
-    for (let k = 0; k < max(1, rep); k++) {
-      const inicio = i + k * paso;
-      caras.push({ nu: paso, nv: 1, f: (u, v) => {
-        const t = (inicio + u * paso) / NL;
-        return VR(t, vy(t, v), vo(t, v));
-      }, uv: (u, v) => [rep ? u * pantalla.corte : lerp(pantalla.corte, 1, u), v] });
-    }
-    i = fin;
-  }
+  out.video = halo(add, inside, inMat, pantalla);
   out.score(67, 24);
-  add(grids(caras), vm, inside, false);
-  // Acabado del reverso del anillo, visible desde las filas altas.
-  const dorso = tex(192, 384, (g, w, h) => {
-    g.fillStyle = '#141820'; g.fillRect(0, 0, w, h);
-    for (let y = 0; y < h; y += 96) {
-      const metal = g.createLinearGradient(0, y, 0, y + 96);
-      metal.addColorStop(0, '#525b68');
-      metal.addColorStop(.13, '#373f4a');
-      metal.addColorStop(1, '#2b3038');
-      g.fillStyle = metal; g.fillRect(2, y + 2, w - 4, 92);
-      g.fillStyle = '#20252d';
-      for (let j = 0; j < 8; j++) g.fillRect(16, y + 18 + j * 5, w - 32, 2);
-      g.fillStyle = '#626974'; g.fillRect(2, y + 2, 2, 92);
-    }
-  });
-  add(grids([
-    { ...vb, f: (u, v) => VR(u, vy(u, v), vo(u, v) - .8), uv: (u,v) => [u * 144, v] },
-    { ...vb, f: (u, v) => VR(u, vy(u, 0), -.8 * v), uv: (u,v) => [u * 144, v * .1] }
-  ]), inMat({ map: dorso, side: D, metalness: .36, roughness: .68 }), inside, false);
-  const hang = []; for (let i = 0; i < NL; i += 3) { const p = VR(i / NL, 45.6, -.2); hang.push(box(.16, 5.5, .16, p[0], 48.3, p[2])); } add(merge(hang), inMat({ color: '#9aa0a6' }), inside, false);
-
   out.flood = proyectores(add, inside, inMat);
 
   // ---- Campo, repartido en seis bandejas que se guardan bajo el lateral oeste

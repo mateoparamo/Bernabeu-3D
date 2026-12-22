@@ -79,7 +79,7 @@ export class Jugador {
       const t = TIERS[this.nivel], d = clamp(avance(t, this.pasillo, x, z) / t.t, 0, t.n - 1);
       const n = abs(lateral(this.pasillo, x, z)) < .6 ? peldaños(t) : 1, paso = floor(d * n);
       return t.y + paso * t.r / n; } if (this.reg === 'campo') return .03; return 0; }
-  libre(x, z) { const E = this.E; if (this.reg === 'calle') { if (abs(x) > 420 || abs(z) > 420 || this.inB(x, z)) return false; for (const s of this.ST) if (abs(x - s[0]) < 1.75 && abs(z - s[1]) < 1.75) return false; for (const sx of [-1, 1]) if (hypot(x - sx * 81.6, z - 77) < 13.7 || hypot(x - sx * 82, z + 76) < 10.6) return false; const t = atan2(-z, x), m = G.rad(t) * .905 - G.hueco(t) + .5; return hypot(x, z) > m + .75 || (abs(x - 30) < 1.65 && z > 80 && z < 100); }
+  libre(x, z) { const E = this.E; if (this.reg === 'calle') { if (abs(x) > 420 || abs(z) > 420 || this.inB(x, z)) return false; for (const s of this.ST) if (abs(x - s[0]) < 1.75 && abs(z - s[1]) < 1.75) return false; for (const sx of [-1, 1]) if (hypot(x - sx * 81.6, z - 77) < 13.7) return false; const t = atan2(-z, x), m = G.rad(t) * .905 - G.hueco(t) + .5; return hypot(x, z) > m + .75 || (abs(x - 30) < 1.65 && z > 80 && z < 100); }
     if (this.reg === 'tunel') { if (abs(x - 30) > 1.72) return false; if (abs(z - 85.1) < .78) return [29.07, 30, 30.92].some(c => abs(x - c) < .24); return true; }
     if (this.reg === 'grada') {
       const t = TIERS[this.nivel], d = avance(t, this.pasillo, x, z);

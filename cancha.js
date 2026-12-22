@@ -163,9 +163,9 @@ export function marcador(fuente) {
     g.fillStyle = '#fff'; g.font = '700 110px ' + fuente;
     g.fillText('BERNABÉU', (panel + ancho) / 2, 128, 710);
     for (const [x, nombre, color] of [[420, 'LOCAL', '#fff'], [860, 'VISITANTE', '#ff4263']]) {
-      g.fillStyle = color; g.fillRect(x - 93, 18, 186, 7);
+      g.fillStyle = color; g.fillRect(x - 78, 18, 156, 7);
       g.fillStyle = '#fff'; g.font = '600 35px ' + fuente;
-      g.fillText(nombre, x, 217, 184);
+      g.fillText(nombre, x, 217, 164);
     }
     g.fillStyle = '#081442'; g.fillRect(536, 70, 208, 86);
     g.fillStyle = '#e5c37b'; g.fillRect(604, 162, 72, 4);
@@ -175,7 +175,13 @@ export function marcador(fuente) {
       g.strokeRect(x - 131.25, 43, 262.5, 170);
       g.beginPath(); g.arc(x, 128, 22.875, 0, TAU); g.stroke();
       g.beginPath(); g.moveTo(x, 43); g.lineTo(x, 213); g.stroke();
-      for (const s of [-1, 1]) g.strokeRect(x + s * 131.25, 77.6, -s * 41.25, 100.8);
+      g.fillStyle = g.strokeStyle;
+      for (const s of [-1, 1]) {
+        const linea = x + s * 131.25;
+        g.strokeRect(linea, 77.6, -s * 41.25, 100.8);
+        g.strokeRect(linea, 105.1, -s * 13.75, 45.8);
+        g.fillRect(linea - s * 27.5 - 1.6, 126.4, 3.2, 3.2);
+      }
     }
   }, { clamp: true, aniso: 4 });
   const g = mapa.image.getContext('2d');
@@ -185,7 +191,7 @@ export function marcador(fuente) {
   function actualizar(min, seg, local, visitante, partido) {
     g.drawImage(fijo, 0, 0);
     g.fillStyle = '#fff'; g.font = '700 160px ' + fuente;
-    g.fillText(local, 420, 116, 196); g.fillText(visitante, 860, 116, 196);
+    g.fillText(local, 420, 116, 164); g.fillText(visitante, 860, 116, 164);
     g.font = '600 61px ' + fuente;
     g.fillText(String(min).padStart(2, '0') + ':' + String(seg).padStart(2, '0'), 640, 118, 198);
     if (partido) {
@@ -200,7 +206,8 @@ export function marcador(fuente) {
     }
     mapa.needsUpdate = true;
   }
-  return { mapa, actualizar, corte: panel / ancho };
+  const uvTrasera = (u, v) => [(328 + 624 * u) / ancho, v];
+  return { mapa, actualizar, corte: panel / ancho, uvTrasera };
 }
 
 // Asiento de plástico moldeado. La sección de la carcasa forma el respaldo,

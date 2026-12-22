@@ -27,6 +27,10 @@ export class Multitud {
     this.blancos = this.looks.map((l, i) => l[1] === BL ? i : -1).filter(i => i >= 0);
     this.modelos = this.looks.map(([A]) => this.av.indexOf(A));
     this.distancia = new Float32Array(this.av.length);
+    // Los pasos coprimos con el número de aspectos recorren la lista
+    // completa sin volver a visitar el mismo aspecto antes de tiempo.
+    const mcd = (a,b) => b ? mcd(b,a%b) : a;
+    this.pasos = this.looks.map((_,i) => i+1).filter(i => mcd(i,this.looks.length)===1);
     this.seg = this.looks.push([P.by.seg, [1, 1, 1, 0]]) - 1;
     this.vende = this.looks.push([P.by.vende, [1, 1, 1, 0]]) - 1;
     this.bufandas = bufandas(this.av, this.group, this.mats, low);
@@ -38,9 +42,10 @@ export class Multitud {
     const blanco = rnd() < white;
     const inicio = blanco ? pick(this.blancos) : floor(rnd(this.seg));
     if (x == null || z == null) return inicio;
-    const i = floor(x / 2), k = floor(z / 2);
+    const radio = this.low ? 2.45 : 3.2, limite = Math.fround(radio*radio);
+    const i = floor(x / radio), k = floor(z / radio);
     const cerca = this.distancia;
-    cerca.fill(4);
+    cerca.fill(limite);
     for (let a = i - 1; a <= i + 1; a++) for (let b = k - 1; b <= k + 1; b++) {
       const grupo = this.vecinos.get(a * 4096 + b);
       if (!grupo) continue;
@@ -50,13 +55,15 @@ export class Multitud {
       }
     }
     let elegido = inicio, mejor = -1;
+    // El orden cambia en cada asiento para evitar secuencias repetidas.
+    const paso = this.pasos[Math.abs(floor(x*131 + z*61)) % this.pasos.length];
     for (let j = 0; j < this.seg; j++) {
-      const id = (inicio + j) % this.seg;
+      const id = (inicio + j*paso) % this.seg;
       const d = cerca[this.modelos[id]];
       // Prioridad al color local sin sentar dos personas idénticas juntas.
-      const puntos = d + (blanco && this.looks[id][1] === BL ? min(d, 1.65) : 0);
+      const puntos = d + (blanco && this.looks[id][1] === BL ? min(1.35*d, 4.) : 0);
       if (puntos > mejor) { elegido = id; mejor = puntos; }
-      if (puntos >= (blanco ? 5.65 : 4)) break;
+      if (puntos >= limite + (blanco ? 4 : 0)) break;
     }
     const clave = i * 4096 + k;
     if (!this.vecinos.has(clave)) this.vecinos.set(clave, []);
@@ -151,11 +158,14 @@ export class Multitud {
         vLuz=vec3(1.+matiz*.11,1.,1.-matiz*.14)*(aS.w*(.82+.31*fract(aT.x*26.7)));
         vec3 r=vec3(viewMatrix[0][0],viewMatrix[1][0],viewMatrix[2][0]);
         vec3 u=normalize(mix(vec3(0.,1.,0.),vec3(viewMatrix[0][1],viewMatrix[1][1],viewMatrix[2][1]),.75));
-        float torso=smoothstep(.49,1.71,position.y);
-        float sway=torso*(.032*sin(1.54*fase + aT.x*55.)+.085*(perfil-.5));
+        float sentado=(pz==0. || pz==1. || pz==8.) ? 1. : 0.;
+        float torso=smoothstep(.49,1.71-.38*sentado,position.y);
+        float pausa=smoothstep(.19,.96,sin(.71*fase+aT.x*40.));
+        float sway=torso*(.026*sin(1.54*fase + aT.x*55.)+(.1+.077*pausa)*(perfil-.5));
+        float reposo=torso*(.034*sentado*pausa+.015*sin(1.73*fase+aT.x*87.));
         float jump=pz==3. ? abs(sin(fase*7.+aT.x*40.))*.12*max(ola,uCel) : 0.;
         float ancho=.93+.15*fract(aT.x*15.3);
-        vec3 w=p0+(r*(position.x*ancho+sway)+u*(position.y+jump))*esc;
+        vec3 w=p0+(r*(position.x*ancho+sway)+u*(position.y+jump-reposo))*esc;
         vec4 mvPosition=viewMatrix*vec4(w,1.);
         gl_Position=projectionMatrix*mvPosition;
         #include <fog_vertex>
@@ -167,13 +177,22 @@ export class Multitud {
       varying float vV;
       #include <fog_pars_fragment>
       void main(){
-        vec4 t=texture2D(uM,vU);
+        // En planos generales los mipmaps más pequeños mezclan caras de
+        // celdas vecinas. Limitar la huella conserva los contornos.
+        vec2 dx=dFdx(vU),dy=dFdy(vU);
+        vec2 tam=vec2(textureSize(uM,0));
+        float k=min(1.,${(cw*.18).toFixed(2)}/max(.001,max(length(dx*tam),length(dy*tam))));
+        vec4 t=textureGrad(uM,vU,k*dx,k*dy);
         if(t.a<.36) discard;
         vec3 color=t.rgb/max(t.a,.52);
-        float contacto=mix(.47,1.,smoothstep(.05,.71,vV));
-        gl_FragColor=vec4(color*uL*vLuz*contacto,1.);
-        #include <fog_fragment>
+        float contacto=mix(.45,1.,smoothstep(.05,.71,vV));
+        // El color del cielo o de los focos sigue la misma exposición
+        // que los cuerpos sólidos al pasar de un nivel de detalle a otro.
+        vec3 rebote=mix(vec3(.92,.93,.97),vec3(1.04,1.02,1.),vV);
+        gl_FragColor=vec4(color*uL*vLuz*contacto*rebote,1.);
+        #include <tonemapping_fragment>
         #include <colorspace_fragment>
+        #include <fog_fragment>
       }` });
     mat.uniforms.uM = { value: rt.texture }; mat.uniforms.uL = this.uL; mat.uniforms.uT = this.uT; mat.uniforms.uCel = this.uCel; this.spr = mat; this.sprG = g;
   }
@@ -201,7 +220,7 @@ export class Multitud {
     const tinte = [col[0]*luz,col[1]*luz,col[2]*luz,publico ? -semilla : 0];
     const anim = [r[0],r[1],r[2]*(p.rate || 1),p.ph];
     H.put(M, M.userData.n++, mm, anim, tinte);
-    if (publico && semilla < .26 && l !== 'l') this.bufandas.add(A,mm,anim,l==='h');
+    if (publico && semilla < .26 && l !== 'l') this.bufandas.add(A,mm,anim,l==='h',semilla/.26);
     return true;
   }
   end() { this.bufandas.end(); for (const A of this.all) for (const l of 'hml') H.flush(A.pool[l], A.pool[l].userData.n); }
@@ -247,7 +266,7 @@ function bufandas(modelos, grupo, materiales, low) {
   const g = grids([cuello,tira(-1),tira(1)]);
   const n = low ? 52 : 160;
   const datos = new THREE.InstancedBufferAttribute(new Float32Array(n*4),4);
-  const ajuste = new THREE.InstancedBufferAttribute(new Float32Array(n*3),3);
+  const ajuste = new THREE.InstancedBufferAttribute(new Float32Array(n*4),4);
   g.setAttribute('aDatos',datos); g.setAttribute('aAjuste',ajuste);
   const mapa = tex(64,128,(ctx,w,h) => {
     ctx.fillStyle = '#eceae6'; ctx.fillRect(0,0,w,h);
@@ -264,7 +283,8 @@ function bufandas(modelos, grupo, materiales, low) {
       uniform sampler2D uPecho;
       uniform float uReloj;
       attribute vec4 aDatos;
-      attribute vec3 aAjuste;
+      attribute vec4 aAjuste;
+      flat varying vec2 vTejido;
       vec4 fila(int columna, int a, int b, float t) {
         return mix(texelFetch(uPecho,ivec2(columna,a),0), texelFetch(uPecho,ivec2(columna,b),0),t);
       }`).replace('#include <beginnormal_vertex>', `
@@ -275,10 +295,28 @@ function bufandas(modelos, grupo, materiales, low) {
         float k=fract(f)*aAjuste.z;
         mat4 torax=transpose(mat4(fila(j,a,b,k),fila(j+1,a,b,k),fila(j+2,a,b,k),vec4(0.,0.,0.,1.)));
         vec3 objectNormal=mat3(torax)*normal;`)
-      .replace('#include <begin_vertex>', `vec3 base=position+vec3(0.,-.073,.056)*aAjuste.y;
+      .replace('#include <begin_vertex>', `
+        // El extremo libre cae a distinta altura y oscila a partir del
+        // nudo. La semilla permanece fija incluso al cambiar de animación.
+        float id=aAjuste.w;
+        vTejido=vec2(id,fract(id*23.42));
+        vMapUv.y*=.81+.57*vTejido.y;
+        vec3 base=position+vec3(0.,-.073,.056)*aAjuste.y;
+        float cola=clamp((1.45-position.y)*3.,0.,1.);
+        float oscilacion=cola*cola*sin(uReloj*3.1+id*57.+position.x*11.);
+        base.x+=.011*oscilacion+.033*cola*(vTejido.y-.5);
+        base.y+=cola*(id-.5)*.084;
+        base.z-=.006*oscilacion;
         vec3 transformed=(torax*vec4(base,1.)).xyz;`);
+    shader.fragmentShader=shader.fragmentShader
+      .replace('#include <common>', '#include <common>\nflat varying vec2 vTejido;')
+      .replace('#include <map_fragment>', `#include <map_fragment>
+        float oscuro=1.-smoothstep(.029,.11,diffuseColor.g);
+        vec3 color=mix(vec3(.29,.76,.78),vec3(1.43,1.08,1.12),vTejido.x);
+        diffuseColor.rgb*=mix(vec3(1.),color,oscuro);
+      `);
   };
-  m.customProgramCacheKey = () => 'bufandaAficion';
+  m.customProgramCacheKey = () => 'bufandaAficion2';
   const M = new THREE.InstancedMesh(g,m,n);
   M.count = 0;
   M.frustumCulled = false;
@@ -288,12 +326,12 @@ function bufandas(modelos, grupo, materiales, low) {
   grupo.add(M);
   return {
     begin() { M.count=0; },
-    add(A,pose,anim,interp) {
+    add(A,pose,anim,interp,id) {
       if (M.count >= n) return;
       const i=M.count++;
       M.setMatrixAt(i,pose);
       datos.setXYZW(i,...anim);
-      ajuste.setXYZ(i,A.columna,A.g==='f'?1:0,interp?1:0);
+      ajuste.setXYZW(i,A.columna,A.g==='f'?1:0,interp?1:0,id);
     },
     end() {
       if (!M.count) return;

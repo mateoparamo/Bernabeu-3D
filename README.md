@@ -20,7 +20,7 @@ Para desplegarlo en Vercel, importa el repositorio, elige "Other" como framework
 
 ## Recorrido
 
-- **Aérea** permite girar y acercar la cámara. La brújula vuelve a orientar la vista hacia el norte del modelo.
+- **Aérea** permite girar y acercar la cámara. La brújula vuelve a orientar la vista hacia el norte geográfico.
 - **Calle** sitúa al personaje en la explanada de la Castellana.
 - **Grada** te lleva a pie a la grada baja. **Pasillos** abre un esquema de las escaleras del modelo. Elige un nivel y toca una línea o usa las flechas. Pulsa **Ir al pasillo** para aparecer allí, subir, bajar y sentarte. Los saltos entre sectores son cambios de posición virtuales.
 - **Visitar el túnel de acceso** inicia el recorrido ante los tornos del acceso simulado. Avanza hasta la grada y gira a la izquierda o derecha al final de la rampa para encontrar los escalones.
@@ -30,6 +30,8 @@ Para desplegarlo en Vercel, importa el repositorio, elige "Other" como framework
 ## Cámara y acciones
 
 Pulsa el icono de cámara junto al reloj. La opción **Con personaje** muestra a tu avatar. En **Primera persona** recorres los mismos caminos a la altura de los ojos, con el cuerpo, los accesorios y su sombra ocultos. La elección se conserva al cambiar de pasillo o entrar en el túnel durante la visita.
+
+En **Cámara → Fachadas** puedes saltar a la Castellana, Sagrados Corazones o cualquiera de las dos esquinas de Rafael Salgado. Los lugares son los que señala la [página del estadio del Real Madrid](https://www.realmadrid.com/es-ES/santiago-bernabeu). Las alturas de cámara y los encuadres son propios del visor. Puedes moverte, hacer fotos y volver a tu posición anterior sin perder tu butaca.
 
 En **Cámara libre** vuelas por la maqueta sin desplazar a tu personaje. **Sobre el césped** sitúa la cámara dentro del estadio. **Seguir balón** orienta la vista hacia la pelota hasta que arrastres para mirar en otra dirección. Al volver recuperas la vista anterior o tu posición y asiento. El vuelo puede atravesar superficies y no representa un itinerario físico.
 
@@ -63,7 +65,7 @@ Con la escena cargada, esta prueba en la consola del navegador selecciona cada p
 await import('./herramientas/prueba-recorrido.js').then(m => m.probar())
 ```
 
-Para comprobar los tres modos, los gestos por teclado y la vuelta a la butaca después del vuelo, ejecuta también la prueba de cámara.
+Para comprobar los tres modos, las cuatro fachadas, los gestos por teclado y la vuelta a la butaca después del vuelo, ejecuta también la prueba de cámara.
 
 ```js
 await import('./herramientas/prueba-camara.js').then(m => m.probarCamara())
@@ -86,7 +88,7 @@ await import('./herramientas/prueba-camara.js').then(m => m.probarCamara())
 | `entorno.js`, `barrio.js`, `peatones.js` | Barrio: edificios, árboles, tráfico, puestos y gente |
 | `locales.js` | Restaurantes, tiendas y puertas del estadio |
 | `barrio/` | Imágenes de las fachadas: color, relieve, brillo y luz nocturna |
-| `geo.js` | Medidas y utilidades de geometría |
+| `geo.js`, `planta.js` | Geometría y proyección del contorno del estadio |
 | `sonido.js` | Sonido generado en el navegador |
 | `gente/` | Modelos, texturas y animaciones de las personas |
 | `zona.json`, `suelo.png` | Mapa del barrio, de OpenStreetMap |
@@ -99,12 +101,33 @@ La maqueta **no sirve para localizar una entrada o una butaca real**. Los nombre
 
 | Elemento | Base y alcance |
 | --- | --- |
-| Barrio | [OpenStreetMap](https://www.openstreetmap.org/#map=17/40.45306/-3.68835), datos locales en `zona.json`, `suelo.png` y `herramientas/mapa/locales.json`. Hay 612 huellas simplificadas con sus patios. Las alturas, las fachadas, las posiciones de los árboles, el tráfico y el mobiliario son estimaciones o simulaciones. |
+| Planta del estadio | El visor usa los 84 vértices del [contorno de OpenStreetMap](https://www.openstreetmap.org/way/1507411898) y la orientación del [terreno de juego](https://www.openstreetmap.org/way/1446479375). El eje norte-sur del campo se desvía unos 4,21° del meridiano. El contorno en planta se suaviza para dar continuidad a los reflejos. |
+| Barrio | El [recorte de OpenStreetMap](https://www.openstreetmap.org/#map=17/40.45306/-3.68835) aporta 1.485 volúmenes y 83 patios. Algunos edificios se componen de varias partes. Los acabados, ventanales y balcones son interpretaciones. Se simulan el mobiliario, el tráfico y los árboles. |
+| Torres | Máximos del conjunto de datos para [Torre Europa](https://www.openstreetmap.org/way/11089756), [Torre Picasso](https://www.openstreetmap.org/way/11089668) y [la antigua sede del BBVA](https://www.openstreetmap.org/way/11090048) de 121, 157 y 108 m respectivamente. |
 | Accesos | La documentación original asocia la puerta 28 con Arzábal y la 54 con Plaza Mahou y Bernabéu Market. No acredita la posición exacta del resto de accesos. La numeración interna se mantiene para construir el modelo, pero se omiten los números sin respaldo en el visor. |
 | Campo | Superficie de juego del proyecto de 105 × 68 m. Las áreas, el círculo central, los puntos de penalti y las porterías de 7,32 × 2,44 m de luz siguen la [Regla 1 de IFAB](https://www.theifab.com/laws/latest/the-field-of-play/). Los tonos del césped y las huellas son procedimentales. |
-| Fachada y cubierta | Contorno, secciones y abertura de la maqueta en `geo.js`. Las juntas, la forma de plegado, las cotas de los mecanismos y el acabado de los palcos visibles son interpretaciones gráficas. |
+| Fachada y cubierta | El club describe las [bandas de acero](https://www.realmadrid.com/es-ES/noticias/futbol/primer-equipo/especiales/el-santiago-bernabeu-del-siglo-xxi), las [diez pirámides de la viga corona y las torres de la Castellana](https://www.realmadrid.com/es-ES/noticias/club/actualidad/toda-la-actualidad-del-santiago-bernabeu-del-siglo-xxi) y la [megacercha longitudinal de 144 m](https://www.realmadrid.com/es-ES/noticias/club/actualidad/el-santiago-bernabeu-del-siglo-xxi-el-espectacular-izado-de-la-primera-megacercha-longitudinal). Las alturas de fachada, el despiece de lamas, las secciones de los apoyos, el mecanismo móvil y los pliegues son aproximados. |
+| Videomarcador | El club documenta [18 pantallas LED](https://www.realmadrid.com/es-ES/noticias/club/patrocinadores/daktronics-nuevo-patrocinador-oficial-del-real-madrid), con [6,5 m de altura en los laterales y esquinas, 11 m en fondos, 8° de inclinación y diez pantallas traseras](https://www.realmadrid.com/es-ES/noticias/club/actualidad/el-santiago-bernabeu-estrena-su-espectacular-videomarcador-360-21-04-2024). El tamaño y la ubicación exactos de las traseras y los gráficos son recreaciones. |
 | Hora | Día de referencia en el equinoccio de marzo, en Madrid (40,45306° N, 3,68835° O). Hora CET, declinación solar aproximada de 0° y corrección de la ecuación del tiempo de −7,5 min. La atmósfera y la iluminación artificial son simuladas. |
-| Personas | Cuerpos y capturas de movimiento de [Microsoft Rocketbox](https://github.com/microsoft/Microsoft-Rocketbox). Las personas, las equipaciones, la animación del público, los diálogos y el partido son ficticios. |
+| Personas | Cuerpos y capturas de movimiento de [Microsoft Rocketbox](https://github.com/microsoft/Microsoft-Rocketbox). El parpadeo, las miradas, la respiración y el movimiento de las bufandas se calculan durante la visita. Los personajes son ficticios. El público lejano se representa con imágenes de esos mismos modelos. |
+
+### Cómo verificar las alturas
+
+Cada elemento de `zona.json` guarda en la posición 6 el identificador de OSM y el origen de su altura. Las fachadas y sus reflejos comparten la misma cota.
+
+| Campo `source` | Volúmenes | Cálculo |
+| --- | ---: | --- |
+| `height` o `both` | 41 | Altura en metros que consta en OSM |
+| `levels` | 390 | Número de plantas de OSM, con 4,2 m de bajo y 3,05 m por planta adicional en la maqueta |
+| `scaled` | 39 | Altura proporcional al número de plantas de cada parte del edificio, a partir de la cota del edificio completo |
+| `estimated` | 1.015 | Mediana de cinco volúmenes comparables del entorno, salvo dos accesos ferroviarios modelados con una planta |
+
+Para regenerar los datos desde la raíz del proyecto, descarga el [XML de OSM](https://www.openstreetmap.org/api/0.6/map?bbox=-3.69785,40.44584,-3.67885,40.46028) como `madrid.osm`. El importador de edificios requiere Python 3 con GDAL/OGR y GEOS. Ambos scripts usan la misma proyección local. Los recuentos pueden cambiar con futuras ediciones de OpenStreetMap.
+
+```bash
+python3 herramientas/mapa/estadio.py madrid.osm
+python3 herramientas/mapa/edificios.py madrid.osm
+```
 
 ## Licencias
 

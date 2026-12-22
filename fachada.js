@@ -1,6 +1,6 @@
 // Envolvente de acero y rótulo de la Castellana.
 import * as THREE from 'three';
-import { ang, lower, upper, roof, tex, roughTex, grids, lerp, smooth, TAU, PI, sin, cos, rnd } from './geo.js';
+import { ang, lower, upper, roof, tex, roughTex, grids, lerp, smooth, TAU, PI, sin, cos, rnd, beam, merge } from './geo.js';
 import { rotulo } from './fuentes/rotulo.js';
 
 // Mismo despiece de 16 × 16 que los mapas de color y rugosidad de geo.js.
@@ -14,7 +14,7 @@ function relieve() {
       for (let x = 0; x < w; x++) {
         const u = ((x % 64) + .5) / 64;
         const fase = (x >> 6) * 2.71 + (y >> 5) * 5.63;
-        const nx = .023 * sin(u * TAU + fase) + .12 * (u ** 24 - (1 - u) ** 24);
+        const nx = .011 * sin(u * TAU + fase) + .082 * (u ** 24 - (1 - u) ** 24);
         const ny = cepillo - pliegue + .018 * sin(u * PI + fase);
         const i = 4 * (y * w + x);
         imagen.data[i] = 128 + 127 * nx;
@@ -29,7 +29,7 @@ function relieve() {
 
 export function piel(add, out, low, color) {
   const acero = new THREE.MeshStandardMaterial({
-    color: '#e3e7ed', metalness: .96, roughness: .47, envMapIntensity: 1.28,
+    color: '#e0e5ed', metalness: .94, roughness: .45, envMapIntensity: 1.21,
     map: color, normalMap: relieve(), roughnessMap: roughTex(), vertexColors: true, side: THREE.DoubleSide
   });
   acero.onBeforeCompile = shader => {
@@ -49,14 +49,19 @@ export function piel(add, out, low, color) {
         float escala = 1. - smoothstep(.05,.46,huella.y);
         float estria = sin(panelUV.y*430.) * (1.-smoothstep(.001,.012,huella.y));
         float canto = smoothstep(.83,.98,fc.y) - (1.-smoothstep(.02,.14,fc.y));
-        float junta = 1.-smoothstep(.001,.008 + huella.x,min(fc.x,1.-fc.x));
+        float junta = (1.-smoothstep(.001,.004 + huella.x*.52,min(fc.x,1.-fc.x))) *
+          (1.-smoothstep(.008,.14,huella.x));
         diffuseColor.rgb *= 1. + estria*.035 + escala*(canto*.10 - junta*.19);
       `)
       .replace('#include <opaque_fragment>', `
+        // El canto y la hendidura proyectan una sombra larga en la lama inferior.
+        // Fundir hacia su valor medio cuando ocupa menos de un píxel.
+        float sombra = mix(.91, .99 - .40 * pow(fc.y, 5.), escala);
+        outgoingLight *= mix(1., sombra, 1.-smoothstep(46.,52.,vChapa.y));
         // Compresión de los destellos especulares del acero a contraluz.
         float valor = max(max(outgoingLight.r,outgoingLight.g),outgoingLight.b);
-        float exceso = max(valor-1.08,0.);
-        outgoingLight *= (1.08 + exceso/(1.+exceso)) / max(1.08,valor);
+        float exceso = max(valor-.78,0.);
+        outgoingLight *= (.78 + exceso/(1.+1.6*exceso)) / max(.78,valor);
         #include <opaque_fragment>
       `)
       .replace('#include <emissivemap_fragment>', `
@@ -82,7 +87,7 @@ export function piel(add, out, low, color) {
   const lamas = [];
   function bandas(superficie, filas, paneles, fondo) {
     for (let j = 0; j < filas; j++) {
-      const fila = Math.floor(rnd(16)), inicio = Math.floor(rnd(16)) + .5 * (j % 2);
+      const fila = Math.floor(rnd(16)), inicio = Math.floor(rnd(16));
       const uv = (u, v) => [
         (distancia[Math.round(u * nu)] / distancia[nu] * paneles + inicio) / 16,
         (fila + .02 + v * .96) / 16
@@ -93,11 +98,12 @@ export function piel(add, out, low, color) {
         const t = T(i / nu), esquina = sin(2 * t) ** 2;
         let ancho, caida;
         if (superficie === lower) {
-          const frente = smooth(.75, .28, Math.abs(Math.atan2(sin(t + 1.15), cos(t + 1.15)))) * smooth(8, 13, j);
-          ancho = lerp(j === 0 ? .98 : .78 - esquina * .16, .97, frente);
-          caida = lerp(.28 + .095 * sin(3 * t + j * .19), .065, frente);
+          const frente = smooth(.66, .22, Math.abs(Math.atan2(sin(t + 1.22), cos(t + 1.22)))) * smooth(8, 13, j);
+          const giro = .5 + .5 * sin(3 * t + j * .19);
+          ancho = lerp(j === 0 ? .98 : .79 - esquina * .135 - giro * .07, .916, frente);
+          caida = lerp(.16 + .28 * giro, .095, frente);
         } else if (superficie === upper) {
-          ancho = .95 - .045 * esquina;
+          ancho = .935 - .055 * esquina;
           caida = .075;
         } else {
           ancho = .975 - .014 * esquina;
@@ -122,10 +128,41 @@ export function piel(add, out, low, color) {
       }
     }
   }
-  bandas(lower, 24, 160, .24);
-  bandas(upper, 8, 160, .18);
-  bandas(roof, 20, 128, .18);
+  bandas(lower, 24, 128, .26);
+  bandas(upper, 8, 128, .18);
+  bandas(roof, 23, 112, .18);
   add(grids(lamas), acero);
+
+  // Perfiles tras las juntas. Se reparten por distancia a lo largo de las
+  // mismas chapas, de manera que la estructura conserva profundidad al girar.
+  const soporte = [];
+  let i = 1;
+  for (let k = 0; k < 128; k++) {
+    const d = distancia[nu] * k / 128;
+    while (distancia[i] < d) i++;
+    const t = T((i - 1 + (d - distancia[i - 1]) / (distancia[i] - distancia[i - 1])) / nu);
+    const n = low ? 4 : 8;
+    for (let j = 0; j < n; j++) {
+      const a = lower(t, j / n, .82), b = lower(t, (j + 1) / n, .82);
+      soporte.push(beam(a, b, .14));
+      if (!low && j % 2 === 0) soporte.push(beam(a, lower(t, j / n, 3.9 - j / n), .12));
+    }
+  }
+  // Tramo central de la viga corona de Castellana. El club documenta los
+  // diez módulos piramidales. Su sección y sus cotas aquí son aproximadas.
+  const cordon = x => [x, 47.8, 92];
+  for (let k = 0; k < 10; k++) {
+    const x = (k - 5) * 14.4, punta = cordon(x + 7.2);
+    for (const z of [86, 97]) {
+      const a = [x, 44.8, z], b = [x + 14.4, 44.8, z];
+      soporte.push(beam(a, b, .43), beam(a, punta, .32), beam(b, punta, .32));
+    }
+    soporte.push(beam([x, 44.8, 86], [x, 44.8, 97], .36));
+    if (k) soporte.push(beam(cordon(x - 7.2), punta, .42));
+  }
+  soporte.push(beam([72, 44.8, 86], [72, 44.8, 97], .36));
+  const m = new THREE.MeshStandardMaterial({ color: '#81868c', roughness: .48, metalness: .56 });
+  add(merge(soporte), m).name = 'Soportes de las lamas y viga corona';
 }
 
 // Letras corpóreas sin emblema. El frente y los cantos tienen acabados

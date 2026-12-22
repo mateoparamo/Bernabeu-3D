@@ -6,6 +6,7 @@ import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { GTAOPass } from 'three/addons/postprocessing/GTAOPass.js';
 import { Reflector } from 'three/addons/objects/Reflector.js';
 import * as G from './geo.js';
+import { giro } from './planta.js';
 import { stadium } from './estadio.js';
 import { vueloLibre, album } from './camara.js';
 import { recorrido } from './recorrido.js';
@@ -59,7 +60,7 @@ async function start(saved) {
   // ---- Luces
   const sun = new THREE.DirectionalLight('#fff', 3); sun.castShadow = true; sun.shadow.mapSize.set(low ? 2048 : 4096, low ? 2048 : 4096); Object.assign(sun.shadow.camera, { left: -215, right: 215, top: 190, bottom: -190, near: 50, far: 900 }); sun.shadow.bias = -.0004; sun.shadow.normalBias = low ? .21 : .12; sun.shadow.radius = 1.65; sun.shadow.autoUpdate = false; scene.add(sun, sun.target);
   const viv = new THREE.DirectionalLight('#fff', 0); viv.castShadow = true; viv.shadow.mapSize.set(low ? 1024 : 2048, low ? 1024 : 2048); const VR = low ? 16 : 26; Object.assign(viv.shadow.camera, { left: -VR, right: VR, top: VR, bottom: -VR, near: 1, far: 160 }); viv.shadow.bias = -.0006; viv.shadow.normalBias = .03; scene.add(viv, viv.target); const sdir = new THREE.Vector3(0, 1, 0);
-  const pm = new THREE.PMREMGenerator(R), envS = new THREE.Scene(), sk2 = sky(); envS.add(sk2.mesh, reflejosUrbanos(zone, C.torres, sk2)); sk2.u.env.value = 1;
+  const pm = new THREE.PMREMGenerator(R), envS = new THREE.Scene(), sk2 = sky(); envS.add(sk2.mesh, reflejosUrbanos(zone, sk2)); sk2.u.env.value = 1;
   const inS = new THREE.Scene(), B = (c, w, h, d, x, y, z) => { const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), new THREE.MeshBasicMaterial({ color: c, side: THREE.DoubleSide })); m.position.set(x, y, z); inS.add(m); return m.material.color; };
   const eW = B('#fff', 20, 8, 16, 0, 1, 0), eO = B('#fff', 9, .1, 6.4, 0, 4.9, 0), eF = B('#fff', 14, .1, 11, 0, -2.9, 0), eL = [B('#fff', 12, .12, .7, 0, 4.7, 3.9), B('#fff', 12, .12, .7, 0, 4.7, -3.9), B('#fff', .7, .12, 7, 6.5, 4.7, 0), B('#fff', .7, .12, 7, -6.5, 4.7, 0)];
   let rtO, rtI, expo = [1, 1], wet = 0, dentro = false;
@@ -143,7 +144,14 @@ async function start(saved) {
     return a;
   }
   const pose = (s, dt = .016, snap) => { if (s.mode === 'pie') { const [p, q] = Y.camara(cam, dt, snap); return [p.clone(), q.clone()]; } if (s.mode === 'juego') { const b = M.b.p, me = M.me, fx = me ? lerp(b.x, me.x, .5) : b.x, fz = me ? lerp(b.z, me.z, .5) : b.z, a = snap ? 1 : min(1, dt * 3.2); jl.x += (fx + 3 - jl.x) * a; jl.z += (fz * .85 - jl.z) * a; jc.set(clamp(jl.x, -44, 44), port() ? 13 : 10, jl.z + (port() ? 16 : 16.5)); return [jc.clone(), new THREE.Quaternion().setFromRotationMatrix(m0.lookAt(jc, V(clamp(jl.x, -47, 47), .6, jl.z - 1.5), up))]; } const p = V(), q = new THREE.Quaternion(); if (s.mode === 'orbit') { const angle = inclinacion(s); p.set(sin(s.yaw) * cos(angle), sin(angle), cos(s.yaw) * cos(angle)).multiplyScalar(s.d).add(s.tg); e0.set(-angle, s.yaw, 0); } else { p.copy(s.pos); e0.set(s.pit, s.yaw, 0); } return [p, q.setFromEuler(e0)]; };
-  const isIn = p => p.y < 54 && hypot(p.x, p.z) < G.rad(Math.atan2(-p.z, p.x)) * .93;
+  // Sigue el vuelo de la piel a la altura de los anfiteatros. El último
+  // pasillo de los fondos llega al 96 % del radio exterior.
+  const isIn = p => {
+    if (p.y >= 54) return false;
+    const t = Math.atan2(-p.z, p.x), r = G.rad(t);
+    const retranqueo = G.hueco(t) * (1 - smooth(6, 12, p.y));
+    return hypot(p.x, p.z) < r * (.905 + .072 * smooth(8, 34, p.y) - .05 * smooth(46, 52, p.y)) - retranqueo;
+  };
   function go(s, ms = 2600, cut) { const p0 = cam.position.clone(), q0 = cam.quaternion.clone(), f0 = cam.fov; c.seat = false; Object.assign(c, s); $('#dato').hidden = !c.seat; if (s.mode !== 'juego') juega(false);
     vuelo.parar();
     vuelo.mando.seguir = false;
@@ -369,6 +377,26 @@ async function start(saved) {
     vuelo.enfocar(c, V(0, 0, 0), 1);
     cercaT = 9;
   }
+  // Los cuatro lugares de la web del club. Los encuadres son virtuales.
+  const fachadasEstadio = {
+    principal: [[-25, 16, 179], [19, 26, 104], 58],
+    plaza: [[119, 26, -206], [49, 26, -98], 60],
+    oeste: [[-124, 34, 158], [-48, 29, 86], 68],
+    este: [[-141, 38, -127], [-78, 26, -81], 75]
+  };
+  for (const b of $$('[data-lugar]')) b.onclick = () => {
+    modoCamara('libre');
+    const [pos, destino, fov] = fachadasEstadio[b.dataset.lugar];
+    vuelo.parar();
+    seguimiento(false);
+    c.pos.set(...pos);
+    c.fov = port() ? 85 : fov;
+    cam.fov = c.fov;
+    cam.updateProjectionMatrix();
+    vuelo.enfocar(c, V(...destino), 1);
+    cercaT = 9;
+    aviso(b.textContent);
+  };
   $('#pista').onclick = sobreCampo;
   $('#seguir').onclick = () => {
     if (!isIn(c.pos) || st.pitchTo) sobreCampo();
@@ -481,7 +509,7 @@ async function start(saved) {
 
   visor({
     zoom: scale => { wake(); zoom(scale); },
-    north: () => { wake(); go({ ...c, yaw: PI / 2 }, 650); },
+    north: () => { wake(); go({ ...c, yaw: PI / 2 + giro }, 650); },
     sound: () => SO.toggle()
   });
   const aguja = $('#norte i');
@@ -592,7 +620,7 @@ async function start(saved) {
       cam.updateMatrixWorld();
       cercaT = 9;
     }
-    if (c.mode === 'orbit') aguja.style.transform = 'rotate(' + (c.yaw - PI / 2) + 'rad)';
+    if (c.mode === 'orbit') aguja.style.transform = 'rotate(' + (c.yaw - PI / 2 - giro) + 'rad)';
     const inn = (c.mode === 'pie' && Y.reg !== 'calle' && !fly) || isIn(cam.position); if (inn !== dentro) { dentro = inn; cercaT = 9; } const envIn = c.mode === 'pie' ? Y.reg !== 'calle' && Y.p.z < 80 : inn; for (const m of Y.mats) m.envMap = envIn ? rtI.texture : null; for (const m of Q.mats) m.envMap = inn ? rtI.texture : null;
     expN += ((inn ? expo[1] : expo[0]) - expN) * (fixed ? 1 : min(1, dt * 2.5)); R.toneMappingExposure = expN; bloom.strength = lerp(.08, inn ? .13 : .2, smooth(.45, .8, st.h));
     const cl = cam.position.y < 47 && !inn, tun = c.mode === 'pie' && Y.p.z < 96 && abs(Y.p.x - 30) < 9; E.inside.visible = (!cl || !!fly || tun) && (inn || st.roof > .001 || !!fly); for (const o of [...C.people, ...C.cars, ...C.trees]) o.visible = !inn; if (inn) Q.group.visible = true; if (E.blades) { E.blades.visible = inn && cam.position.y < 5 && st.pitch < .001; E.bladeCam.value.set(cam.position.x, cam.position.z); }

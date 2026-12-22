@@ -1,4 +1,5 @@
-// Barrio sobre cartografía de OpenStreetMap. Alturas y acabados aproximados.
+// Barrio vectorial de OpenStreetMap. Las cotas disponibles y las estimaciones
+// se distinguen en zona.json (ver herramientas/mapa/edificios.py).
 import * as THREE from 'three';
 import * as G from './geo.js';
 import { locales } from './locales.js';
@@ -34,7 +35,7 @@ export async function fachadas(low) {
 }
 
 // ---- Suelo real: suelo.png guarda la distancia al borde de calzada (rojo) y de zona verde (verde)
-import { facade, storefront, walls, railings, awning, roofMaterial, rooftop, planeTree, contact, distantCar, vehicleShade } from './barrio.js';
+import { alturaEdificio, facade, storefront, walls, railings, awning, roofMaterial, rooftop, planeTree, contact, distantCar, vehicleShade } from './barrio.js';
 import { crowd, grounding } from './peatones.js';
 export const GU = { uWet: { value: 0 }, uRef: { value: null }, uRefM: { value: new THREE.Matrix4() }, uRefK: { value: 0 }, uTime: { value: 0 } };
 function groundMat(map, low) {
@@ -93,9 +94,9 @@ function groundMat(map, low) {
         #include <opaque_fragment>`); };
   return m;
 }
-// Centros de las huellas en zona.json. Se conservan las alturas de referencia
-// del proyecto para Europa, Picasso y la antigua torre del BBVA.
-const TOWER = [[180, 264, 121], [347, 381, 157], [629, 270, 107]];
+// Estilos de Europa, Picasso y BBVA por identificador OSM, incluidas todas
+// las partes de una misma torre. La posición ya no depende de un centro fijo.
+const TOWER = { w11089756: 1, w11089668: 2, w11090048: 3 };
 
 const fract = x => x - Math.floor(x);
 export function city({ low, zone, ground, coche, fach }) {
@@ -107,31 +108,52 @@ export function city({ low, zone, ground, coche, fach }) {
   out.ground = add(new THREE.ShapeGeometry(gs).rotateX(-PI / 2), groundMat(ground, low), false);
 
   out.torres = [];
-  // ---- Edificios: plantas de OpenStreetMap, alturas estimadas
+  // ---- Edificios. Reconocer las medianeras para no duplicar superficies
+  // ni generar balcones que atraviesen otros edificios.
+  const shared = new Map(), party = [];
+  for (const e of zone.e) {
+    const height = alturaEdificio(e);
+    for (const loop of [e[0], ...e[1]]) loop.forEach((a, i) => {
+      shared.set(a + '/' + loop[(i + 1) % loop.length], height);
+    });
+  }
   const F = fach.f.map(facade), W = F.map(() => []), shop = [], roofs = [], parap = [];
   const bal = [], toldo = [], guards = [], sills = [];
   const shopM = storefront(fach.baja);
   // Mismas plantas y patios en todos los dispositivos, hasta el límite del
   // mapa. En la distancia solo se omiten balcones, petos y escaparates.
-  zone.e.forEach(([P, H, fl, , , [x, z]], id) => {
-    const tower = TOWER.findIndex(([a, b]) => a === x && b === z) + 1;
-    if (tower) out.torres.push(TOWER[tower - 1]);
-    const k = tower ? 4 : fl < 4 ? pick([0, 1, 2, 4]) : z > 100 && z < 330 ? pick([4, 2, 4, 0]) : pick([0, 0, 1, 2, 3, 1, 4]);
-    const height = tower ? TOWER[tower - 1][2] : 4.2 + (fl - 1) * 3.05;
-    const far = Math.hypot(...P[0]) > 380, start = far ? 0 : 4.2;
-    const floors = tower ? Math.round((height - start) / 3.6) : fl - (far ? 0 : 1);
-    const row = floor(rnd(8));
-    let run = floor(rnd(8));
+  zone.e.forEach(e => {
+    const [P, H, fl, , , [x, z], meta] = e;
+    const key = meta.parent || meta.osm, tower = TOWER[key] || 0;
+    const id = Number(key.slice(1)) % 997;
+    const height = alturaEdificio(e);
+    if (height >= 70) out.torres.push([x, z, height]);
+    const office = tower || key === 'w140382265' || ['office', 'commercial', 'government'].includes(meta.use) || ['glass', 'mirror'].includes(meta.material);
+    const k = office ? 4 : meta.material === 'concrete' ? 2 : meta.material === 'stone' ? 3 : [0, 1, 2, 3, 0, 1][id % 6];
+    const far = Math.hypot(x, z) > 380;
+    const hall = meta.use === 'church' || meta.use === 'tower';
+    const start = far || hall || fl === 1 || ['school', 'hospital', 'public', 'university'].includes(meta.use) ? 0 : 4.2;
+    const floors = fl - (start ? 1 : 0), step = (height - start) / floors;
+    const row = id % 8;
+    let run = floor(id / 8) % 8;
     for (const loop of [P, ...H]) loop.forEach((a, i) => {
       const b = loop[(i + 1) % loop.length], dx = b[0] - a[0], dz = b[1] - a[1];
       const len = Math.hypot(dx, dz);
-      if (len < .4) return;
+      if (len < .01) return;
+      const neighbor = shared.get(b + '/' + a) || 0;
+      if (neighbor || hall || len < 1.15) {
+        if (neighbor < height) party.push({
+          nu: 1, nv: 1, f: (u, t) => [a[0] + dx * u, lerp(neighbor, height, t), a[1] + dz * u],
+          c: (u, t) => .58 + .42 * t
+        });
+        return;
+      }
       // Guardar el primer vano al crear el paño. grids evalúa las funciones
       // más tarde, cuando run ya ha recorrido el perímetro entero.
       const n = Math.max(1, Math.round(len / 3.7)), first = run;
       run += n;
       W[k].push({
-        id, height, tower, nu: 1, nv: 1,
+        id, height, tower, colour: meta.colour, nu: 1, nv: 1,
         f: (u, t) => [a[0] + dx * u, lerp(start, height, t), a[1] + dz * u],
         uv: (u, t) => [(first + u * n) / 8, (row + t * floors) / 8]
       });
@@ -139,14 +161,14 @@ export function city({ low, zone, ground, coche, fach }) {
       // Ajustar módulos completos a la longitud del frente, sin partir las
       // puertas en las esquinas. Los quiebros estrechos solo muestran piedra.
       const modules = Math.max(1, Math.round(len / 7.5));
-      shop.push({
+      if (start) shop.push({
         nu: 1, nv: 1, f: (u, t) => [a[0] + dx * u, t * 4.2, a[1] + dz * u],
         uv: (u, t) => [(len < 3.6 ? .20 + u * .08 : first + u * modules) / 8, t]
       });
       const angle = -Math.atan2(dz, dx), cx = a[0] + dx / 2, cz = a[1] + dz / 2;
-      parap.push(G.box(len, 1.1, .3, cx, height + .5, cz, angle));
-      parap.push(G.box(len, .28, .5, cx, 4.22, cz, angle));
-      if (loop !== P || len < 2.4 || k === 4) return;
+      parap.push(G.box(len, .32, .3, cx, height - .18, cz, angle));
+      if (start) parap.push(G.box(len, .28, .5, cx, 4.22, cz, angle));
+      if (!start || loop !== P || len < 2.4 || k === 4) return;
       const nx = -dz / len, nz = dx / len, bay = len / n;
       const near = Math.hypot(cx, cz) < (low ? 212 : 280);
       for (let c = 0; c < n; c++) {
@@ -157,26 +179,27 @@ export function city({ low, zone, ground, coche, fach }) {
         // Anchos y alturas de los huecos del atlas de herramientas/fachadas.
         const width = [1.65, 1.8, 1.2, 1.55][k] * bay / 3.7 * (tall ? 1 : 1.05) + .21;
         for (let f = 0; f < floors; f++) {
-          const y = 4.2 + f * 3.05;
+          const y = start + f * step;
           if (balcony) {
             const e = [px + nx * .57, y, pz + nz * .57, angle];
             bal.push(e);
             if (rnd() < .3) toldo.push(e);
           } else if (near) {
-            const bottom = y + (tall ? .46 : 1.29);
+            const bottom = y + (tall ? .46 : 1.29) * step / 3.05;
             sills.push([px + nx * .10, bottom - .04, pz + nz * .10, angle, width]);
             if (k === 2) guards.push([px + nx * .10, bottom - .04, pz + nz * .10, angle, width]);
           }
         }
       }
     });
-    rooftop(P, H, height, roofs);
+    rooftop(P, H, height, roofs, meta.roof);
   });
   F.forEach((m, i) => {
     if (W[i].length) add(walls(W[i]), m);
     out.win.push(m);
   });
   add(grids(shop), shopM);
+  if (party.length) add(grids(party), Std({ color: '#b8a897', vertexColors: true, roughness: .94 }));
   out.shop = shopM;
   add(merge(roofs), roofMaterial());
   add(merge(parap), Std({ color: '#cbbfae', roughness: .9 }));
@@ -222,8 +245,8 @@ export function city({ low, zone, ground, coche, fach }) {
   const ex = (s, w, b) => NI(new THREE.ExtrudeGeometry(s, { depth: w, bevelEnabled: b > 0, bevelSize: b, bevelThickness: b, bevelSegments: 3, curveSegments: 8 }).translate(0, 0, -w / 2)), slant = (x0, y0, x1, y1, w) => { const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute([x0, y0, -w, x1, y1, -w * .86, x1, y1, w * .86, x0, y0, -w, x1, y1, w * .86, x0, y0, w], 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(new Array(12).fill(0), 2)); g.computeVertexNormals(); return g; };
   const wh4 = (a, b, r) => [[a, b], [a, -b], [-a, b], [-a, -b]].flatMap(([x, z]) => [new THREE.CylinderGeometry(r, r, .22, 18).rotateX(PI / 2).translate(x, r, z)]), rim4 = (a, b, r) => [[a, b], [a, -b], [-a, b], [-a, -b]].map(([x, z]) => new THREE.CylinderGeometry(r * .62, r * .62, .235, 12).rotateX(PI / 2).translate(x, r, z));
   const cp = ['#e6e7e9', '#e6e7e9', '#d6d8da', '#15171a', '#25292e', '#85898e', '#aeb2b6', '#6f1c1d', '#1c3050', '#efefed'], paths = [], P2 = (pts, off, sp, v0, o = {}) => { let len = [0]; for (let i = 1; i < pts.length; i++) len.push(len[i - 1] + Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1])); paths.push({ pts, len, tot: len.at(-1), off, sp, v: v0, ...o }); };
-  const rev = p => [...p].reverse(), CS = [[-640, 189], [640, 189]], CE = [[126, 146], [126, -185]], RS = [[-127, 142], [-127, -92]], PD = [[-560, -91], [-122, -94], [74, -195]], HB = [[-330, -524], [71, -251], [160, -205], [381, -46]], LW = [[-600, 226], [66, 226]], LE = [[-600, 144], [66, 144]];
-  for (const o of [2.9, 6.2, 9.5]) { P2(CS, o, 17, 12, { bus: o > 9 }); P2(rev(CS), o, 17, 12, { bus: o > 9 }); } P2(CE, 2.4, 22, 6, { bus: 1 }); P2(rev(CE), 2.4, 22, 6); P2(RS, 1.9, 24, 5); P2(PD, 2.2, 24, 6); P2(rev(PD), 2.2, 26, 6); P2(HB, 2.2, 22, 8); P2(rev(HB), 2.2, 22, 8); P2(LW, -1.6, 26, 6); P2(rev(LE), 1.6, 26, 6); for (const [p, o] of [[LW, -3.6], [LW, 3.6], [LE, 3.5], [RS, -3.6]]) P2(p, o, 6.6, 0);
+  const rev = p => [...p].reverse(), CS = [[-640, 189], [640, 189]], CE = [[126, 146], [126, -185]], RS = [[-127, 142], [-127, -92]], PD = [[-560, -91], [-122, -94], [74, -195]], LW = [[-600, 226], [66, 226]], LE = [[-600, 144], [66, 144]];
+  for (const o of [2.9, 6.2, 9.5]) { P2(CS, o, 17, 12, { bus: o > 9 }); P2(rev(CS), o, 17, 12, { bus: o > 9 }); } P2(CE, 2.4, 22, 6, { bus: 1 }); P2(rev(CE), 2.4, 22, 6); P2(RS, 1.9, 24, 5); P2(PD, 2.2, 24, 6); P2(rev(PD), 2.2, 26, 6); for (const way of zone.habana) P2(way, 2.2, 22, 8); P2(LW, -1.6, 26, 6); P2(rev(LE), 1.6, 26, 6); for (const [p, o] of [[LW, -3.6], [LW, 3.6], [LE, 3.5], [RS, -3.6]]) P2(p, o, 6.6, 0);
   const cars = [], bus = []; paths.forEach(p => { for (let q = 5; q < p.tot - 5; q += p.v ? rnd(p.sp * .55, p.sp * (low ? 3 : 1.7)) : rnd(5.4, 8.5)) { if (p.bus && rnd() < .13) { bus.push({ p, q }); q += 9; } else cars.push({ p, q }); } });
   const phys = o => new THREE.MeshPhysicalMaterial({ roughness: .32, metalness: .2, clearcoat: 1, clearcoatRoughness: .06, ...o }); out.head = new THREE.MeshBasicMaterial({ color: '#fff' }); out.tail = new THREE.MeshBasicMaterial({ color: '#f00' });
   const kit = (L, defs) => defs.map(([g, m]) => { const M = new THREE.InstancedMesh(g, m, L.length); M.receiveShadow = true; M.frustumCulled = false; S.add(M); return M; });

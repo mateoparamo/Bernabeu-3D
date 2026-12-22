@@ -216,6 +216,13 @@ body > #carga {
 #camaras small { display: block; font-size: 13px; font-weight: 400 }
 #camaras [aria-pressed=true] { background: #ffce801c; color: var(--oro) }
 #camaras [aria-pressed=true]::after { content: '✓'; margin-left: auto }
+#camaras #fachadas { border-top: var(--linea); padding-top: 12px; margin-top: 6px }
+.esquinas { display: grid; grid-template-columns: repeat(2, 1fr); gap: 6px }
+.esquinas button {
+  min-height: 52px; border: var(--linea); border-radius: 12px; padding: 6px;
+  font-size: 14px; line-height: 1.18; text-wrap: balance;
+}
+.esquinas button:hover { color: var(--oro); background: #ffce8010 }
 #captura { background: #ffffff10; border-radius: 14px; margin-top: 6px }
 #altura, #vuelo button,body > #gestos {
   background: #111925ed; border: var(--linea); box-shadow: 0 5px 22px #0002;

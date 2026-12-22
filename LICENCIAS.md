@@ -16,7 +16,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 ## Mapa: OpenStreetMap
 
-`zona.json`, `suelo.png` y las posiciones de `locales.js` contienen datos de © colaboradores de [OpenStreetMap](https://www.openstreetmap.org/copyright), disponibles bajo la licencia ODbL. La atribución debe verse en la página.
+`planta.js`, `zona.json`, `suelo.png` y las posiciones de `locales.js` contienen datos de © colaboradores de [OpenStreetMap](https://www.openstreetmap.org/copyright), disponibles bajo la [licencia ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/). La atribución debe verse en la página.
 
 ## Biblioteca: Three.js
 
